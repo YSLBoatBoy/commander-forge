@@ -8,6 +8,7 @@ import crypto from "node:crypto";
 import { openDb } from "./db.js";
 import { proxyFetch } from "./proxy.js";
 import { resolveAi, publicAiSettings, runAi, listModels, AiError } from "./ai.js";
+import { createSnapshotter } from "./snapshot.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "..", "public");
@@ -69,6 +70,8 @@ function serveStatic(req, res, urlPath) {
 
 export function createServer({ dataDir = process.env.DATA_DIR || path.resolve(__dirname, "..", "data"), env = process.env, fetchImpl = fetch } = {}) {
   const db = openDb(dataDir);
+  const snap = createSnapshotter({ db, fetchImpl, log: env.AI_LOG === "0" ? () => {} : console.log, delayMs: env.SNAPSHOT_DELAY_MS != null ? Number(env.SNAPSHOT_DELAY_MS) : undefined });
+  const snapDays = () => { const s = db.kvGet("snap_settings", null); return s && s.days != null ? s.days : 7; };
   db.cachePrune(30 * 24 * 3600e3);
   const password = env.APP_PASSWORD || "";
 
@@ -183,6 +186,17 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.resolve(__
         if (req.method === "PUT") { const b = await readBody(req); if (!b.decks || typeof b.decks !== "object" || Array.isArray(b.decks)) return send(res, 400, { code: "invalid_request", message: "Expected {decks:{...}}." }); db.kvSet("deck_meta", b.decks); return send(res, 200, { ok: true }); }
       }
 
+      // ---- data snapshot (EDHREC + Scryfall + Commander Spellbook, gathered on a schedule) ----
+      if (p === "/api/snapshot") {
+        if (req.method === "GET") { const d = db.kvGet("snapshot", null); return send(res, 200, { status: snap.status(), days: snapDays(), last: d ? { at: d.at, took: d.took, commanders: d.commanders, missing: d.missing, cards: d.cards, decks: Object.keys(d.combos || {}).length, errors: d.errors } : null }); }
+      }
+      if (p === "/api/snapshot/data" && req.method === "GET") return send(res, 200, { snapshot: snap.data() });
+      if (p === "/api/snapshot/run" && req.method === "POST") { const b = await readBody(req); snap.run({ fresh: !!b.fresh }); return send(res, 202, { status: snap.status() }); }
+      if (p === "/api/snapshot/settings" && req.method === "PUT") {
+        const b = await readBody(req); const days = Math.max(0, Math.min(60, Math.round(Number(b.days)) || 0));
+        db.kvSet("snap_settings", { days }); return send(res, 200, { days });
+      }
+
       // ---- current working state (so a build follows you between devices) ----
       if (p === "/api/state") {
         if (req.method === "GET") return send(res, 200, { state: db.kvGet("current_state", null) });
@@ -196,15 +210,16 @@ export function createServer({ dataDir = process.env.DATA_DIR || path.resolve(__
       if (!e.status) console.error(e);
     }
   });
-  server.on("close", () => db.close());
-  return { server, db };
+  server.on("close", () => { snap.stop(); db.close(); });
+  return { server, db, snap };
 }
 
 // Start when run directly.
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 8790);
-  const { server, db } = createServer();
+  const { server, db, snap } = createServer();
   server.listen(port, "0.0.0.0", () => console.log(`Commander Forge ${VERSION} listening on :${port} (data: ${db.file})`));
+  snap.schedule(() => { const s = db.kvGet("snap_settings", null); return s && s.days != null ? s.days : 7; });
   const stop = () => server.close(() => process.exit(0));
   process.on("SIGTERM", stop); process.on("SIGINT", stop);
 }

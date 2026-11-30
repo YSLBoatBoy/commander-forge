@@ -1354,6 +1354,7 @@ async function initCollectionStore(){
     }catch(e){ setSync("error","Couldn't reach your server."); }
     await loadKeptCards();
     await loadMetaRemote();
+    await loadSnapshot();
     renderCollection(); renderPool(); renderDeck(); renderOwnedToggles(); return;
   }
   try{
@@ -1373,6 +1374,7 @@ async function initCollectionStore(){
     } else setSync("cloud");
   }catch(e){ setSync("local"); }
   await loadMetaRemote();
+  await loadSnapshot();
   renderCollection(); renderPool(); renderDeck(); renderOwnedToggles();
 }
 function renderSyncChip(){
@@ -1615,7 +1617,9 @@ function renameDeck(from,to){
 }
 // The deck list for AI prompts, followed by facts the app has checked itself (so the AI doesn't answer them from memory).
 function deckListText(loc){
-  const list=deckEntries(loc).sort((a,b)=>a.n.localeCompare(b.n)).map(v=>{ const d=CARDDB[key(v.n)], f=cardFacts(v.n); return `${v.q} ${v.n}${d?` | ${d.type}${d.mana?" "+d.mana:""}`:""}${f.gc?" | GAME CHANGER":""}`; }).join("\n");
+  const em=edhMap((SNAP&&SNAP.edh&&SNAP.edh[deckSlug(loc)])||EDHLIVE[deckSlug(loc)]);
+  const list=deckEntries(loc).sort((a,b)=>a.n.localeCompare(b.n)).map(v=>{ const d=CARDDB[key(v.n)], f=cardFacts(v.n), e=em.get(key(v.n)), r=BASIC_NAMES.test(v.n)?[]:[...cardRoles(v.n)].filter(x=>x!=="land"), tx=BASIC_NAMES.test(v.n)?"":shortText(v.n);
+    return `${v.q} ${v.n}${d?` | ${d.type}${d.mana?" "+d.mana:""}`:""}${f.gc?" | GAME CHANGER":""}${r.length?" | "+r.join("/"):""}${em.size&&!BASIC_NAMES.test(v.n)?" | "+(e?`EDHREC: in ${e.inc}% of decks`:"EDHREC: not listed"):""}${tx?" | "+tx:""}`; }).join("\n");
   return list+"\n\n"+deckFacts(loc);
 }
 function deckFacts(loc){
@@ -1649,30 +1653,207 @@ Reply with only one JSON object:
   }catch(e){ if(!(e&&e.code==="cancelled")) DECKERR[loc]={part:"desc",msg:errMsg(e)}; }
   delete DECKBUSY[loc]; renderDecks();
 }
+// ================= Upgrade engine: numbers pick the candidates, the AI picks and explains =================
+// EDHREC data for a deck: the snapshot (Unraid, or imported into Claude) first, else a live lookup.
+let SNAP=null;                 // {at, edh:{slug:digest}, combos:{deck:{included,almost}}, commanders, ...}
+const EDHLIVE={};
+const deckSlug = loc => deckCommanders(loc).map(slugify).sort().join("-");
+async function loadSnapshot(){
+  if(SERVER){ try{ const j=await fetch("api/snapshot/data").then(r=>r.json()); SNAP=j.snapshot||null; }catch(e){} return; }
+  if(!cdb||!cuid) return;
+  try{
+    const docs=(await cdb.collection("data/users/"+cuid).get()).docs.filter(d=>d.exists&&/^snap-/.test(d.id));
+    const meta=docs.find(d=>d.id==="snap-meta"); if(!meta) return;
+    const s=plainCopy(meta.data()||{}); s.edh={};
+    docs.filter(d=>/^snap-edh-/.test(d.id)).forEach(d=>{ const x=plainCopy(d.data()||{}); if(x.slug&&x.d) s.edh[x.slug]=x.d; });
+    SNAP=s;
+  }catch(e){}
+}
+async function keepSnapInClaude(s){
+  if(!cdb||!cuid||!s) return;
+  const {edh,...meta}=s;
+  try{ await cdb.doc(`data/users/${cuid}/snap-meta`).set(meta); }catch(e){}
+  for(const [slug,d] of Object.entries(edh||{})){ try{ await cdb.doc(`data/users/${cuid}/snap-edh-${slug.slice(0,120)}`).set({slug,d}); }catch(e){} }
+}
+async function edhFor(loc){
+  const slug=deckSlug(loc); if(!slug) return null;
+  if(SNAP&&SNAP.edh&&SNAP.edh[slug]) return SNAP.edh[slug];
+  if(EDHLIVE[slug]!==undefined) return EDHLIVE[slug];
+  if(!LIVE) return null;
+  const j=await liveTry(()=>edhrecPage(slug)); EDHLIVE[slug]=j?digestEdh(j):null; return EDHLIVE[slug];
+}
+const edhMap = e => new Map(((e&&e.pool)||[]).map(p=>[key(p.n),p]));
+
+// ---- what a card does, from its rules text ----
+function cardRoles(n){
+  const d=CARDDB[key(n)]; const roles=new Set();
+  const type=String(d&&d.type||"").split("//")[0], t=String(d&&d.text||"").toLowerCase().replace(/\([^)]*\)/g,"");
+  if(BASIC_NAMES.test(n)||/\bLand\b/.test(type)){ roles.add("land"); return roles; }
+  if(!d) return roles;
+  if(/\{t\}[^.]*: add |\badd (\{|one mana|two mana|three mana|x mana|mana of)|search your library for (a|up to \w+|two) (basic )?(land|forest|plains|island|swamp|mountain)|you may put (a|an additional) land|create (a|two|three|x) treasure|lands? you control (have|tap for)|untap (all|target|up to \w+) lands?/.test(t)) roles.add("ramp");
+  if(/\bdraws? (a card|two cards|three cards|\w+ cards|cards equal|that many cards|x cards|an additional card)|\binvestigate|connives?\b|exile the top [^.]* you may play|look at the top [^.]* put (one|two|three|that card|them|it) into your hand/.test(t)) roles.add("draw");
+  if(/(destroy|exile) all |(destroy|exile) each |each (creature|other creature|nonland permanent|artifact|enchantment)[^.]*(gets -|is destroyed|are destroyed)|all creatures get -|return all [^.]*to (their|its) owner/.test(t)) roles.add("wipe");
+  if(/(destroy|exile) (up to (one|two|three) )?(another )?target|counter target|return target [^.]*to (its|their) owner'?s? hand|deals? (\d+|x) damage to (any target|target creature|target planeswalker|target permanent)|target (opponent|player) sacrifices|fights? (target|up to)|tap target [^.]* it doesn't untap|gains? control of target/.test(t)) roles.add("removal");
+  if(/search your library for (a|an|two|up to \w+) (card|creature|artifact|instant|sorcery|enchantment|planeswalker|legendary|nonland|equipment|aura)/.test(t)&&!/basic land/.test(t)) roles.add("tutor");
+  if(/(gains?|have|has) (hexproof|indestructible|shroud|protection)|phase out|can't be countered|counter target (spell|ability) that targets/.test(t)) roles.add("protection");
+  return roles;
+}
+// Rough targets for a 100-card deck (common deckbuilding guidance); shown as ranges, never enforced.
+const ROLE_TARGETS={land:[36,38],ramp:[9,12],draw:[9,12],removal:[7,10],wipe:[2,4]};
+const ROLE_LABEL={land:"Lands",ramp:"Ramp",draw:"Card draw",removal:"Removal",wipe:"Board wipes",tutor:"Tutors",protection:"Protection"};
+function deckHealth(loc){
+  const cmds=new Set(deckCommanders(loc).map(key));
+  const counts={land:0,ramp:0,draw:0,removal:0,wipe:0,tutor:0,protection:0}, curve=[0,0,0,0,0,0,0]; let mvSum=0, spells=0, unknown=0;
+  const pips={W:0,U:0,B:0,R:0,G:0}, sources={W:0,U:0,B:0,R:0,G:0};
+  deckEntries(loc).forEach(v=>{
+    const r=cardRoles(v.n), d=CARDDB[key(v.n)];
+    r.forEach(x=>{ counts[x]+=v.q; });
+    if(r.has("land")){ const prod=d&&d.prod&&d.prod.length?d.prod:(BASIC_MANA[fold(v.n).replace(/^snow-covered /,"")]||[]); prod.forEach(c=>{ if(sources[c]!=null) sources[c]+=v.q; }); return; }
+    if(!d){ unknown+=v.q; return; }
+    if(cmds.has(key(v.n))) return;
+    const mv=Number(d.mv)||0; mvSum+=mv*v.q; spells+=v.q; curve[Math.min(6,Math.max(0,Math.round(mv)))]+=v.q;
+    (String(d.mana||"").match(/\{[^}]+\}/g)||[]).forEach(tk=>{ String(tk).slice(1,-1).split("/").forEach(c=>{ if(pips[c]!=null) pips[c]+=v.q; }); });
+    if(d.prod&&d.prod.length&&r.has("ramp")) d.prod.forEach(c=>{ if(sources[c]!=null) sources[c]+=v.q*0.5; });
+  });
+  const notes=[];
+  Object.entries(ROLE_TARGETS).forEach(([r,[lo,hi]])=>{ if(counts[r]<lo) notes.push({role:r,need:lo-counts[r],text:`${ROLE_LABEL[r]}: ${counts[r]} (most decks run ${lo}–${hi})`}); else if(counts[r]>hi+2&&r!=="land") notes.push({role:r,extra:counts[r]-hi,text:`${ROLE_LABEL[r]}: ${counts[r]}, more than most decks (${lo}–${hi})`}); });
+  if(counts.land>40) notes.push({role:"land",extra:counts.land-38,text:`Lands: ${counts.land}, more than most decks (36–38)`});
+  const cols=deckColors(loc), weak=cols.filter(c=>pips[c]>=6&&sources[c]<Math.max(8,Math.round(counts.land*pips[c]/Math.max(1,Object.values(pips).reduce((a,b)=>a+b,0))*0.8)));
+  weak.forEach(c=>notes.push({role:"land",text:`Only ${Math.round(sources[c])} sources of ${COLOR_NAME[c]||c} mana for ${pips[c]} ${COLOR_NAME[c]||c} symbols`}));
+  return {counts,curve,avgMv:spells?mvSum/spells:null,spells,unknown,pips,sources,notes,cols};
+}
+const COLOR_NAME={W:"white",U:"blue",B:"black",R:"red",G:"green"};
+const BASIC_MANA={plains:["W"],island:["U"],swamp:["B"],mountain:["R"],forest:["G"],wastes:["C"]};
+
+// ---- options per deck (target bracket, price cap, ownership) ----
+function upOpts(loc){ return Object.assign({bracket:0,maxPrice:0,owned:"prefer"},(DECKMETA[loc]||{}).upOpts||{}); }
+
+// ---- the shortlists ----
+function upgradeCandidates(loc,edh){
+  const m=DECKMETA[loc]||{}, o=upOpts(loc), em=edhMap(edh), cmds=new Set(deckCommanders(loc).map(key));
+  const locked=new Set((m.locked||[]).map(key)), noadd=new Set((m.noadd||[]).map(key));
+  const here=new Set(deckEntries(loc).map(v=>key(v.n)));
+  const health=deckHealth(loc), need={}; health.notes.forEach(x=>{ if(x.need) need[x.role]=x.need; });
+  const surplus={}; health.notes.forEach(x=>{ if(x.extra) surplus[x.role]=x.extra; });
+  const b=deckBracket(loc), target=o.bracket||b.level, rules=BRACKETS[target]||BRACKETS[3];
+  const gcRoom=rules.gc===Infinity?99:Math.max(0,rules.gc-b.gc.length);
+  const cols=new Set(deckColors(loc));
+  // cuts: the least-played cards for this commander, never the commander, locked cards or lands when short
+  const cuts=deckEntries(loc).filter(v=>!cmds.has(key(v.n))&&!locked.has(key(v.n))&&!BASIC_NAMES.test(v.n)).map(v=>{
+    const e=em.get(key(v.n)), r=[...cardRoles(v.n)];
+    if(r.includes("land")&&health.counts.land<=(ROLE_TARGETS.land[0])) return null;
+    const inc=e&&e.inc!=null?e.inc:0, syn=e?e.syn:0;
+    let score=inc+Math.max(0,syn)*0.6; if(r.some(x=>surplus[x])) score-=8; if(r.some(x=>need[x])) score+=12; if(isGC(v.n)&&b.gc.length>(rules.gc===Infinity?99:rules.gc)) score-=30;
+    return {n:v.n,inc:e?e.inc:null,syn:e?e.syn:null,roles:r,score,onEdh:!!e};
+  }).filter(Boolean).sort((a,b)=>a.score-b.score).slice(0,30);
+  // adds: EDHREC cards this deck doesn't run, checked against colors, legality, budget, bracket and ownership
+  let gcLeft=gcRoom;
+  const adds=((edh&&edh.pool)||[]).filter(p=>!here.has(key(p.n))&&!noadd.has(key(p.n))&&!BASIC_NAMES.test(p.n)).map(p=>{
+    const d=CARDDB[key(p.n)], ow=owned(p.n), inBinder=ow&&ow.locs.some(l=>!l.loc);
+    if(d&&d.legal&&d.legal!=="legal") return null;
+    if(d&&d.ci&&d.ci.some(c=>!cols.has(c))&&cols.size) return null;
+    const f=cardFacts(p.n);
+    if(f.mld&&!rules.mld) return null;
+    if(f.xturn&&rules.xturn==="none") return null;
+    if(o.owned==="only"&&!ow) return null;
+    if(o.maxPrice&&!ow&&d&&d.usd!=null&&d.usd>o.maxPrice) return null;
+    const r=[...cardRoles(p.n)];
+    let score=(p.inc||0)+Math.max(0,p.syn)*1.2+(inBinder?18:ow?6:0)+(o.owned==="prefer"&&ow?6:0)+(r.some(x=>need[x])?16:0);
+    return {n:d?d.name:p.n,inc:p.inc,syn:p.syn,decks:p.decks,roles:r,usd:d?d.usd:null,gc:f.gc,owned:ow?(inBinder?"binder":"deck"):"",where:ow?ownedWhere(ow):"",score,known:!!d};
+  }).filter(Boolean).sort((a,b)=>b.score-a.score).filter(c=>{ if(!c.gc) return true; if(gcLeft>0){ gcLeft--; return true; } return false; }).slice(0,60);
+  return {cuts,adds,health,need,surplus,target,gcRoom,edh:!!edh};
+}
+const shortText = n => { const d=CARDDB[key(n)]; return d&&d.text?String(d.text).replace(/\s+/g," ").slice(0,170):""; };
+const statTxt = c => [c.inc!=null?`in ${c.inc}% of decks`:"not on EDHREC's list",c.syn!=null&&c.syn!==0?`synergy ${c.syn>0?"+":""}${c.syn}%`:""].filter(Boolean).join(", ");
+const DATA_NOTE = (edh,loc) => { if(!edh) return "No EDHREC data for this commander yet"+(SERVER?" (make a data snapshot in Backup & sync, or check the commander is set)":LIVE?"":" (import a backup from your Unraid server to get it)")+"."; const s=SNAP&&SNAP.edh&&SNAP.edh[deckSlug(loc)]; return `EDHREC data ${s?"from the snapshot, "+ago(s.at||SNAP.at):"looked up live"}${edh.numDecks?` · ${Number(edh.numDecks).toLocaleString()} decks`:""}.`; };
 async function suggestDeck(loc){
   if(needClaude()) return;
   DECKBUSY[loc]="sugg"; delete DECKERR[loc]; renderDecks();
   try{
     await loadDeckData(loc);
+    const edh=await edhFor(loc);
+    if(LIVE&&edh) await liveTry(()=>scryNames(edh.pool.slice(0,250).map(p=>p.n),null,true));
+    const C=upgradeCandidates(loc,edh), o=upOpts(loc), b=deckBracket(loc), rules=BRACKETS[C.target]||BRACKETS[3];
+    const combos=SNAP&&SNAP.combos&&SNAP.combos[loc];
+    const desc=(DECKMETA[loc]||{}).desc, h=C.health;
     const here=new Set(deckEntries(loc).map(v=>key(v.n)));
-    const spare=[...COLL.values()].filter(v=>!v.loc&&!here.has(key(v.n))&&!BASIC_NAMES.test(v.n)).map(v=>v.n).slice(0,250);
-    const desc=(DECKMETA[loc]||{}).desc;
-    const r=firstObj(await sample.json(`You are an expert Magic: The Gathering Commander coach. Help the player pilot and improve this deck.
+    const spare=C.edh?[]:[...COLL.values()].filter(v=>!v.loc&&!here.has(key(v.n))&&!BASIC_NAMES.test(v.n)).map(v=>v.n).slice(0,200);
+    const healthTxt=Object.entries(ROLE_TARGETS).map(([r,[lo,hi]])=>`${ROLE_LABEL[r]} ${h.counts[r]} (typical ${lo}–${hi})`).join("; ")+`; tutors ${h.counts.tutor}; protection ${h.counts.protection}; average mana value of spells ${h.avgMv!=null?h.avgMv.toFixed(2):"?"}; curve 0-1:${h.curve[0]+h.curve[1]} 2:${h.curve[2]} 3:${h.curve[3]} 4:${h.curve[4]} 5:${h.curve[5]} 6+:${h.curve[6]}`;
+    const line = c => `${c.n} | ${c.roles.join("/")||"other"} | ${statTxt(c)}${c.owned?` | OWNED (${c.owned==="binder"?"spare copy in binder":c.where})`:""}${c.usd!=null?` | $${Number(c.usd).toFixed(2)}`:""}${c.gc?" | GAME CHANGER":""}${shortText(c.n)?" | "+shortText(c.n):""}`;
+    const prompt=`You are an expert Magic: The Gathering Commander coach. Improve this deck with specific swaps, using the checked data below. Think like a strong player: what does this commander want, and which cards pull their weight?
 COMMANDER: ${deckCmdText(loc)}
-DECK (${deckCopies(loc)} cards, "count name | type cost"):
+TARGET: bracket ${C.target} (${rules.name}). ${rules.gc===Infinity?"Game Changers allowed.":`Game Changers allowed: up to ${rules.gc}; the deck has ${b.gc.length}.`}
+DECK (${deckCopies(loc)} cards):
 ${deckListText(loc)}
-${desc&&desc.summary?`HOW IT WORKS (earlier analysis): ${desc.summary}\n`:""}${spare.length?`CARDS THE PLAYER OWNS BUT ISN'T USING (prefer these for adds when they fit; they cost nothing): ${spare.join("; ")}\n`:""}
-Suggest 5-8 swaps. Every add must be Commander-legal and inside the commander's color identity, and must not already be in the deck. Pair each add with the card it replaces.
+DECK HEALTH (counted by the app from each card's rules text): ${healthTxt}.
+${h.notes.length?"ISSUES: "+h.notes.map(x=>x.text).join("; ")+".\n":""}${desc&&desc.summary?`HOW IT WORKS (earlier analysis): ${desc.summary}\n`:""}${combos&&combos.almost&&combos.almost.length?`COMBOS ONE CARD AWAY (Commander Spellbook): ${combos.almost.slice(0,8).map(v=>v.cards.join(" + ")+` (missing ${v.missing.join(", ")}; ${v.makes.join(", ")})`).join("; ")}\n`:""}
+${C.edh?`CUT CANDIDATES (the cards in this deck played least with this commander on EDHREC, with roles; pick every cut from this list):
+${C.cuts.map(line).join("\n")}
+
+ADD CANDIDATES (cards EDHREC players run with this commander that this deck doesn't, already checked by the app for color identity, legality, budget${o.maxPrice?` (max $${o.maxPrice})`:""}, bracket and ownership${o.owned==="only"?" (owned cards only)":""}; pick every add from this list):
+${C.adds.map(line).join("\n")||"(none passed the checks)"}`:`No EDHREC data is available, so use your own knowledge for adds, but each add must be Commander-legal, inside the commander's color identity, not already in the deck${o.maxPrice?`, and under $${o.maxPrice}`:""}.${spare.length?`\nCARDS THE PLAYER OWNS BUT ISN'T USING (prefer these): ${spare.join("; ")}`:""}`}
+
+How to choose:
+- Suggest 6-10 swaps, best first. Each swap is one add and one cut.${C.edh?" Never name a card that isn't in the lists above.":""}
+- Fix the issues first: if a role is short, add that role and cut from a role with a surplus or a card that does little.
+- Otherwise replace a card with one that does the same job better (ramp for ramp, removal for removal), keeping lands in range.
+- A low EDHREC number alone isn't a reason to cut a card that clearly fits this commander's plan; say so when you keep one.
+- When two adds are close, prefer one the player owns.
+- Base each "why" on the cards' actual rules text and the numbers (one or two sentences).
 Reply with only one JSON object:
-{"howToPlay":["4-6 short, specific piloting tips for this list"],"mulligan":"1-2 sentences on what to keep","swaps":[{"add":"card name","cut":"card in the deck","why":"one sentence"}],"styleShift":"1-2 sentences on one different direction this deck could go"}`,{modelTier:"default"}));
-    const sw=(Array.isArray(r.swaps)?r.swaps:[]).concat((Array.isArray(r.adds)?r.adds:[]).map(a=>({add:a.n||a.name||a.add,cut:a.replaces||a.cut,why:a.why}))).filter(x=>x&&(x.add||x.cut)).slice(0,10).map(x=>({add:String(x.add||x.in||""),cut:String(x.cut||x.out||""),why:String(x.why||x.reason||"")}));
-    const sugg={howToPlay:arr(r.howToPlay||r.tips||r.play,8),mulligan:String(r.mulligan||""),swaps:sw,styleShift:String(r.styleShift||r.style_shift||"")};
+{"summary":"1-2 sentences on this deck's biggest needs","howToPlay":["4-6 short, specific piloting tips for this list"],"mulligan":"1-2 sentences on what to keep","swaps":[{"add":"card name","cut":"card in the deck","role":"ramp|draw|removal|wipe|protection|tutor|land|synergy|finisher","why":"..."}],"styleShift":"1-2 sentences on one different direction this deck could go"}`;
+    const r=firstObj(await sample.json(prompt,{modelTier:"default"}));
+    const addBy=new Map(C.adds.map(c=>[key(c.n),c])), cutBy=new Map(C.cuts.map(c=>[key(c.n),c])), deckBy=new Map(deckEntries(loc).map(v=>[key(v.n),v]));
+    const cmds=new Set(deckCommanders(loc).map(key)), usedA=new Set(), usedC=new Set(); let gcLeft=C.gcRoom; const dropped=[];
+    const raw=(Array.isArray(r.swaps)?r.swaps:[]).filter(x=>x&&(x.add||x.cut)).map(x=>({add:String(x.add||x.in||"").trim(),cut:String(x.cut||x.out||"").trim(),why:String(x.why||x.reason||""),role:String(x.role||"")}));
+    if(!C.edh&&LIVE) await liveTry(()=>scryNames(raw.map(x=>x.add).filter(Boolean),null,true));
+    const cols=new Set(deckColors(loc));
+    const sw=[];
+    for(const x of raw){
+      const ak=key(x.add), ck=key(x.cut);
+      let ai=x.add?addBy.get(ak):null, ci=x.cut?cutBy.get(ck):null;
+      if(x.add&&!ai){
+        if(C.edh){ dropped.push(x.add); continue; }
+        const d=CARDDB[ak]; if(here.has(ak)||(d&&((d.legal&&d.legal!=="legal")||(cols.size&&(d.ci||[]).some(c=>!cols.has(c)))))){ dropped.push(x.add); continue; }
+        ai={n:d?d.name:x.add,inc:null,syn:null,owned:owned(x.add)?"binder":"",usd:d?d.usd:null,gc:isGC(x.add)};
+      }
+      if(x.cut&&!ci){ const v=deckBy.get(ck); if(!v||cmds.has(ck)||((DECKMETA[loc]||{}).locked||[]).map(key).includes(ck)){ x.cut=""; } else ci={n:v.n,inc:null,syn:null}; }
+      if(ai&&usedA.has(key(ai.n))) continue; if(ci&&usedC.has(key(ci.n))) continue;
+      if(ai&&ai.gc){ if(gcLeft<=0){ dropped.push(ai.n); continue; } gcLeft--; }
+      if(ai) usedA.add(key(ai.n)); if(ci) usedC.add(key(ci.n));
+      sw.push({add:ai?ai.n:"",cut:ci?ci.n:"",why:x.why,role:x.role,ai:ai?{inc:ai.inc,syn:ai.syn,owned:ai.owned,where:ai.where||"",usd:ai.usd}:null,ci:ci?{inc:ci.inc,syn:ci.syn}:null});
+      if(sw.length>=10) break;
+    }
+    const sugg={summary:String(r.summary||""),howToPlay:arr(r.howToPlay||r.tips||r.play,8),mulligan:String(r.mulligan||""),swaps:sw,styleShift:String(r.styleShift||r.style_shift||""),
+      dropped:[...new Set(dropped)].slice(0,8),data:C.edh?(SNAP&&SNAP.edh&&SNAP.edh[deckSlug(loc)]?"snapshot":"live"):"none",target:C.target};
     if(!sugg.howToPlay.length&&!sugg.swaps.length) throw {code:"no_sugg",message:"The AI's answer didn't include suggestions. Try again."};
     setMeta(loc,{sugg,suggSig:deckSig(loc),suggAt:Date.now()});
-    if(LIVE&&sw.length) await liveTry(()=>scryNames(sw.map(x=>x.add).filter(Boolean)));
   }catch(e){ if(!(e&&e.code==="cancelled")) DECKERR[loc]={part:"sugg",msg:errMsg(e)}; }
   delete DECKBUSY[loc]; renderDecks();
 }
+// The deck's health and the upgrade options, shown above the suggestions.
+function upgradePanel(loc){
+  const h=deckHealth(loc), o=upOpts(loc), b=deckBracket(loc), m=DECKMETA[loc]||{};
+  const chip=(r)=>{ const [lo,hi]=ROLE_TARGETS[r]||[0,99], n=h.counts[r], st=!ROLE_TARGETS[r]?"":n<lo?"low":n>hi+(r==="land"?2:2)?"high":"ok"; return `<span class="hchip ${st}" title="${ROLE_TARGETS[r]?`Most decks run ${lo}–${hi}`:""}"><b>${n}</b> ${ROLE_LABEL[r]}${ROLE_TARGETS[r]?`<span> ${lo}–${hi}</span>`:""}</span>`; };
+  const edh=SNAP&&SNAP.edh&&SNAP.edh[deckSlug(loc)]||EDHLIVE[deckSlug(loc)]||null;
+  const combos=SNAP&&SNAP.combos&&SNAP.combos[loc];
+  return `<div class="uphealth">
+    <div class="hchips">${["land","ramp","draw","removal","wipe","tutor","protection"].map(chip).join("")}${h.avgMv!=null?`<span class="hchip"><b>${h.avgMv.toFixed(2)}</b> avg mana value</span>`:""}</div>
+    ${(()=>{ const short=h.notes.filter(x=>x.need).map(x=>ROLE_LABEL[x.role].toLowerCase()), many=h.notes.filter(x=>x.extra).map(x=>ROLE_LABEL[x.role].toLowerCase()), other=h.notes.filter(x=>!x.need&&!x.extra);
+      return (short.length?`<div class="small"><b>Short on:</b> ${esc(short.join(", "))}</div>`:"")+(many.length?`<div class="small"><b>More than most decks:</b> ${esc(many.join(", "))}</div>`:"")+(other.length?`<ul class="hnotes">${other.map(x=>`<li>${esc(x.text)}</li>`).join("")}</ul>`:"")+(!h.notes.length&&!h.unknown?'<div class="small">Role counts look healthy.</div>':""); })()}
+    ${h.unknown?`<div class="note small">${h.unknown} card${h.unknown===1?" has":"s have"} no details yet, so the counts may be a little low.</div>`:""}
+    ${combos&&combos.almost&&combos.almost.length?`<div class="small"><span class="eyebrow">One card from a combo</span> ${combos.almost.slice(0,4).map(v=>`<span class="tag">${esc(v.missing[0])}</span>`).join(" ")}${combos.almost.length>4?` <span class="muted">+${combos.almost.length-4} more</span>`:""}</div>`:""}
+    <div class="upopts">
+      <label class="f">Aim for<select data-upo="bracket"><option value="0">Bracket ${b.level} (now)</option>${[1,2,3,4,5].filter(n=>n!==b.level).map(n=>`<option value="${n}" ${o.bracket===n?"selected":""}>Bracket ${n} (${esc(BRACKETS[n].name)})</option>`).join("")}</select></label>
+      <label class="f">Price per card<select data-upo="maxPrice">${[[0,"Any"],[1,"Up to $1"],[3,"Up to $3"],[5,"Up to $5"],[10,"Up to $10"],[25,"Up to $25"],[50,"Up to $50"]].map(([v,t])=>`<option value="${v}" ${o.maxPrice===v?"selected":""}>${t}</option>`).join("")}</select></label>
+      <label class="f">Cards I own<select data-upo="owned">${[["prefer","Prefer them"],["any","Don't mind"],["only","Only those"]].map(([v,t])=>`<option value="${v}" ${o.owned===v?"selected":""}>${t}</option>`).join("")}</select></label>
+    </div>
+    ${(m.locked||[]).length?`<div class="small muted">Never cut: ${(m.locked||[]).map(n=>`<span class="tag">${esc(n)} <button type="button" class="linkish" data-unlock="${esc(n)}" aria-label="Allow cutting ${esc(n)}">×</button></span>`).join(" ")}</div>`:""}
+    ${(m.noadd||[]).length?`<div class="small muted">Not interested: ${(m.noadd||[]).map(n=>`<span class="tag">${esc(n)} <button type="button" class="linkish" data-unnoadd="${esc(n)}" aria-label="Allow suggesting ${esc(n)}">×</button></span>`).join(" ")}</div>`:""}
+    <div class="note small">${esc(DATA_NOTE(edh,loc))}</div>
+  </div>`;
+}
+
 // ---- Ask about this deck: free-form questions, with the matching precon diffed in code ----
 const DECKASK={};   // loc -> {draft, busy, live, ctl}
 const preconId = i => { const d=PRE.d[i]; return d?d[0]+"|"+d[1]:""; };
@@ -1716,6 +1897,10 @@ async function askDeck(loc,q){
     if(pi!=null){ const df=preconDiff(loc,pi); pre=`ORIGINAL PRECON: ${preconLabel(pi)}. ${df.kept} of its cards are still in the deck. These lists were worked out exactly by comparing the two decklists; trust them over your own memory:
 CUT FROM THE PRECON (in the precon, not in this deck now) — ${df.cut.length} entries: ${df.cut.join("; ")||"nothing"}
 ADDED (in this deck, not in the precon) — ${df.added.length} entries: ${df.added.join("; ")||"nothing"}`; }
+    const edh=SNAP&&SNAP.edh&&SNAP.edh[deckSlug(loc)]||EDHLIVE[deckSlug(loc)]||null;
+    let cand="";
+    if(edh){ const C=upgradeCandidates(loc,edh); const ln=c=>`${c.n} | ${c.roles.join("/")||"other"} | ${statTxt(c)}${c.owned?" | OWNED":""}${c.usd!=null?` | $${Number(c.usd).toFixed(2)}`:""}${c.gc?" | GAME CHANGER":""}`;
+      cand=`\nUPGRADE DATA (EDHREC, checked by the app for colors, legality, the player's budget and bracket settings): when suggesting cards to add, prefer these: ${C.adds.slice(0,40).map(ln).join("; ")}.\nLeast-played cards in this deck for this commander: ${C.cuts.slice(0,20).map(ln).join("; ")}.\nDeck health: ${C.health.notes.map(x=>x.text).join("; ")||"role counts look normal"}.\n`; }
     const past=(m.asks||[]).slice(0,3).reverse().map(x=>`Q: ${x.q}\nA: ${x.a.slice(0,600)}`).join("\n\n");
     const prompt=`You are an expert Magic: The Gathering Commander player answering a question about one of the player's decks.
 DECK NAME: ${loc}
@@ -1724,7 +1909,7 @@ DECK (${deckCopies(loc)} cards, "count name | type cost"):
 ${deckListText(loc)}
 ${m.desc&&m.desc.summary?`HOW IT WORKS (earlier analysis): ${m.desc.summary}\n`:""}
 ${pre}
-${spare.length?`\nOTHER CARDS THE PLAYER OWNS (not in this deck): ${spare.join("; ")}\n`:""}${past?`\nEARLIER QUESTIONS ABOUT THIS DECK (earlier answers may contain mistakes; where they disagree with the checked facts above, follow the facts and don't dwell on the earlier answer):\n${past}\n`:""}
+${spare.length?`\nOTHER CARDS THE PLAYER OWNS (not in this deck): ${spare.join("; ")}\n`:""}${cand}${past?`\nEARLIER QUESTIONS ABOUT THIS DECK (earlier answers may contain mistakes; where they disagree with the checked facts above, follow the facts and don't dwell on the earlier answer):\n${past}\n`:""}
 THE PLAYER ASKS: "${q}"
 
 Answer directly and specifically, naming cards. When listing cards, put one per line starting with "- ". Plain text only: no headings, no tables, no bold. Keep it under 250 words unless the player asks for a full list.
@@ -1798,6 +1983,8 @@ function applyAskChanges(loc,at){
   renderDecks();
   toast(`Updated “${loc}”: ${r.summary}.`,{label:"Undo",fn:()=>{ r.undo(); DECKMETA[loc]=metaBefore; persistMeta(); renderDecks(); toast("Changes undone."); }});
 }
+// Remove not-yet-made swaps matching `test` (after "never cut" / "not interested").
+function dropSwaps(loc,test){ const m=DECKMETA[loc]||{}; if(!m.sugg) return; const sg=Object.assign({},m.sugg); sg.swaps=sg.swaps.filter(x=>x.done||!test(x)); SWAPOFF[loc]=new Set(); setMeta(loc,{sugg:sg}); }
 // ---- make suggested swaps right in the collection deck ----
 const SWAPOFF={};            // loc -> Set of unticked swap indexes
 const SWAPBACK={v:true};     // put cut cards back in the general collection
@@ -1864,17 +2051,22 @@ function renderDeckDetail(){
   const off=SWAPOFF[loc]||new Set(), here=new Set(deckEntries(loc).map(v=>key(v.n)));
   const swapRow=(x,i)=>{ const ow=x.add&&owned(x.add), dd=x.add&&CARDDB[key(x.add)], cutGone=x.cut&&!here.has(key(x.cut));
     const box=x.done?'<span class="tag info">Done</span>':`<input type="checkbox" data-swap="${i}" ${off.has(i)?"":"checked"} aria-label="Include this change">`;
-    return `<li class="${x.done?"done":""}"><label class="sw">${box}<span><span class="p">+ ${esc(x.add||"—")}</span>${ow?` <span class="tag own">Owned${ownedWhere(ow)?" · "+esc(ownedWhere(ow)):""}</span>`:""}${dd&&dd.usd!=null?` <span class="muted small">${money(dd.usd)}</span>`:""}${x.cut?` <span class="m">− ${esc(x.cut)}</span>${cutGone&&!x.done?' <span class="muted small">(not in the deck now)</span>':""}`:""}${x.why?`<div class="small muted">${esc(x.why)}</div>`:""}</span></label></li>`; };
+    const aStat=x.ai?[x.ai.inc!=null?`in ${x.ai.inc}% of decks`:"",x.ai.syn?`synergy ${x.ai.syn>0?"+":""}${x.ai.syn}%`:""].filter(Boolean).join(" · "):"";
+    const cStat=x.ci?(x.ci.inc!=null?`in ${x.ci.inc}% of decks`:"not on EDHREC's list"):"";
+    return `<li class="${x.done?"done":""}"><label class="sw">${box}<span><span class="p">+ ${esc(x.add||"—")}</span>${ow?` <span class="tag own">Owned${ownedWhere(ow)?" · "+esc(ownedWhere(ow)):""}</span>`:""}${dd&&dd.usd!=null?` <span class="muted small">${money(dd.usd)}</span>`:""}${x.role?` <span class="tag">${esc(x.role)}</span>`:""}${x.cut?` <span class="m">− ${esc(x.cut)}</span>${cutGone&&!x.done?' <span class="muted small">(not in the deck now)</span>':""}`:""}
+      ${aStat||cStat?`<div class="small swstat">${aStat?`<span>+ ${esc(aStat)}</span>`:""}${cStat?`<span>− ${esc(cStat)}</span>`:""}</div>`:""}${x.why?`<div class="small muted">${esc(x.why)}</div>`:""}
+      ${x.done?"":`<div class="swbtns">${x.cut?`<button type="button" class="linkish small" data-lock="${esc(x.cut)}">Never cut ${esc(x.cut)}</button>`:""}${x.add?`<button type="button" class="linkish small" data-noadd="${esc(x.add)}">Not interested in ${esc(x.add)}</button>`:""}</div>`}</span></label></li>`; };
   const todo=sg?sg.swaps.map((x,i)=>i).filter(i=>!sg.swaps[i].done&&!off.has(i)):[];
   const applyUi = sg&&sg.swaps.some(x=>!x.done) ? `<div class="row sw-apply"><button type="button" class="btn primary" data-dact="applysw" ${todo.length?"":"disabled"}>${todo.length?`Make ${todo.length===1?"this change":"these "+todo.length+" changes"}`:"Pick changes to make"}</button><label class="small"><input type="checkbox" data-swback ${SWAPBACK.v?"checked":""}> Put cut cards back in my general collection</label></div>` : "";
   const suggHtml = busy==="sugg" ? '<div class="progress"><span class="dot"></span> Working out how to pilot it and what to change…</div>'
     : sg ? `${sstale?'<div class="warnbox small">The deck changed since these suggestions were made.</div>':""}
+      ${sg.summary?`<p class="small" style="margin:0"><b>${esc(sg.summary)}</b></p>`:""}
       ${list("How to play it",sg.howToPlay)}
       ${sg.mulligan?`<div><span class="eyebrow">Mulligan</span><p class="small" style="margin:4px 0">${esc(sg.mulligan)}</p></div>`:""}
-      ${sg.swaps.length?`<div><span class="eyebrow">Suggested changes</span><ul class="dd-swaps">${sg.swaps.map(swapRow).join("")}</ul>${applyUi}</div>`:""}
+      ${sg.swaps.length?`<div><span class="eyebrow">Suggested changes</span><ul class="dd-swaps">${sg.swaps.map(swapRow).join("")}</ul>${applyUi}${sg.dropped&&sg.dropped.length?`<div class="note small">Left out ${sg.dropped.length===1?"1 card that":sg.dropped.length+" cards that"} didn't pass the checks (colors, legality, budget, bracket or the candidate list): ${esc(sg.dropped.join(", "))}.</div>`:""}</div>`:""}
       ${sg.styleShift?`<div><span class="eyebrow">A different direction</span><p class="small" style="margin:4px 0">${esc(sg.styleShift)}</p></div>`:""}
       <div class="note">Made ${ago(m.suggAt)}. Tick the changes you want and make them here, or open the deck in the builder to try them with live prices first.</div>`
-    : '<p class="muted">Get piloting tips, mulligan advice and specific swaps. Adds favor cards you already own.</p>';
+    : '<p class="muted">Get piloting tips, mulligan advice and specific swaps. Swaps are picked from what EDHREC players run with this commander, checked against your colors, budget and bracket, and favor cards you own.</p>';
   el.innerHTML=`<div class="deckdetail">
     <div class="dd-head"><span class="dt-band" style="${bandStyle(cols)}"></span>
       <div class="dd-title"><span class="eyebrow">Deck</span><h3>${esc(loc)}</h3><div class="stats">${cols.length?`<span>${colorPips(cols)}</span>`:""}<span><b>${st.copies}</b> cards</span>${st.lands?`<span><b>${st.lands}</b> lands</span>`:""}${st.avgMv!=null?`<span>avg MV <b>${st.avgMv.toFixed(2)}</b></span>`:""}${st.gc?`<span><b>${st.gc}</b> Game Changer${st.gc>1?"s":""}</span>`:""}${st.priced?`<span>value <b>${money(st.value)}</b></span>`:""}</div></div>
@@ -1895,7 +2087,7 @@ function renderDeckDetail(){
     </div>
     <div class="dd-panels">
       <div class="dd-panel"><div class="dd-ph"><h4>How this deck works</h4><button type="button" class="btn small ${d&&!stale?"":"primary"}" data-dact="desc" ${busy||!sample?"disabled":""}>${d?"Regenerate description":"Describe this deck"}</button></div>${descHtml}</div>
-      <div class="dd-panel"><div class="dd-ph"><h4>Play style &amp; change suggestions</h4><button type="button" class="btn small ${sg&&!sstale?"":"primary"}" data-dact="sugg" ${busy||!sample?"disabled":""}>${sg?"Refresh suggestions":"Get suggestions"}</button></div>${suggHtml}</div>
+      <div class="dd-panel"><div class="dd-ph"><h4>Play style &amp; change suggestions</h4><button type="button" class="btn small ${sg&&!sstale?"":"primary"}" data-dact="sugg" ${busy||!sample?"disabled":""}>${sg?"Refresh suggestions":"Get suggestions"}</button></div>${upgradePanel(loc)}${suggHtml}</div>
     </div>
     ${askPanel(loc)}
     ${!sample?'<div class="note">Descriptions, suggestions and questions need an AI engine; set one up under AI engine in the deck builder.</div>':""}
@@ -2702,11 +2894,31 @@ function backupCounts(collection,decks,builds){
   return {cards:(collection||[]).reduce((a,x)=>a+(Number(x[1])||1),0), unique:new Set((collection||[]).map(x=>key(x[0]))).size, decks:places.size, write:Object.keys(decks||{}).length, builds:Object.keys(builds||{}).length};
 }
 const countLine = c => `${c.cards.toLocaleString()} cards (${c.unique.toLocaleString()} different) in ${c.decks} deck${c.decks===1?"":"s"} plus the general collection, ${c.builds} saved build${c.builds===1?"":"s"}`;
+// ---- data snapshot controls (Unraid only) ----
+let snapPoll=0;
+async function renderSnap(){
+  const card=$("snapCard"); if(!card) return; card.hidden=!SERVER; if(!SERVER) return;
+  let j; try{ j=await fetch("api/snapshot").then(r=>r.json()); }catch(e){ $("snapInfo").innerHTML='<span class="err">Couldn\'t reach your server.</span>'; return; }
+  const st=j.status||{}, last=j.last;
+  $("snapDays").value=String(j.days); $("snapRun").disabled=!!st.running;
+  const cmds=last?Object.values(last.commanders||{}):[];
+  $("snapInfo").innerHTML = (st.running?`<div class="progress"><span class="dot"></span> ${esc(st.step||"Working…")}${st.total?` (${st.done}/${st.total})`:""}</div>`:"")
+    + (st.error?`<div class="err">The last snapshot stopped: ${esc(st.error)}</div>`:"")
+    + (last?`<p style="margin:0">Last snapshot ${ago(last.at)}${last.took?` (took ${Math.max(1,Math.round(last.took/1000))}s)`:""}: EDHREC data for <b>${cmds.length}</b> commander${cmds.length===1?"":"s"}, details for <b>${(last.cards||0).toLocaleString()}</b> cards${last.cards===0?" (reused from today's earlier download)":""}, combos for <b>${last.decks}</b> deck${last.decks===1?"":"s"}.</p>
+      ${cmds.length?`<p class="muted" style="margin:4px 0 0">${cmds.map(c=>esc(c.names.join(" + "))).join(", ")}</p>`:""}
+      ${(last.missing||[]).length?`<p class="note" style="margin:4px 0 0">EDHREC has no page for: ${esc(last.missing.join(", "))}. Check the commander is set right on those decks.</p>`:""}
+      ${(last.errors||[]).filter(x=>!/^EDHREC has no page/.test(x)).length?`<p class="note" style="margin:4px 0 0">${esc(last.errors.filter(x=>!/^EDHREC has no page/.test(x)).slice(0,4).join(" · "))}</p>`:""}`
+      :(st.running?"":`<p style="margin:0">No snapshot yet. Set a commander on each deck in My collection, then click Make snapshot now. It takes a minute or two.</p>`));
+  clearTimeout(snapPoll);
+  if(st.running) snapPoll=setTimeout(renderSnap,2000);
+  else if(snapPoll&&last&&(!SNAP||SNAP.at!==last.at)){ await loadSnapshot(); renderDecks(); }
+}
 function renderSync(){
   $("syncWhere").textContent = SERVER ? "This is your Unraid server's copy." : "This is the copy inside Claude.";
   const c=backupCounts([...COLL.values()].map(collTuple),DECKMETA,buildsAll());
   $("syncSummary").textContent = `Here now: ${countLine(c)}.`;
   $("syncDl").disabled=!downloads; if(!downloads) $("syncDlNote").textContent="Downloads aren't available here.";
+  renderSnap();
 }
 async function downloadBackup(){
   const note=$("syncDlNote"), b=$("syncDl"); b.disabled=true; note.textContent="Gathering everything…";
@@ -2715,11 +2927,16 @@ async function downloadBackup(){
     const collection=[...COLL.values()].map(collTuple);
     const keys=new Set(); collection.forEach(([n])=>{ keys.add(key(n)); keys.add(key(n).split(" // ")[0]); });
     Object.values(builds).forEach(x=>{ const st=x.state||{}; (st.commanders||[]).forEach(c=>keys.add(key(c.name||""))); (st.cards||[]).filter(c=>c.sel).forEach(c=>keys.add(key(c.n||""))); });
-    const cards=[]; keys.forEach(k=>{ const d=CARDDB[k]; if(d&&d.name) cards.push([k,d]); });
-    const data={app:"commander-forge",v:1,exportedAt:new Date().toISOString(),from:SERVER?"server":"claude",collection,decks:DECKMETA,builds,cards};
+    let snapshot=SNAP;
+    if(SERVER){ try{ snapshot=(await fetch("api/snapshot/data").then(r=>r.json())).snapshot||null; }catch(e){} }
+    if(snapshot){ Object.values(snapshot.edh||{}).forEach(d=>{ (d.pool||[]).forEach(p=>keys.add(key(p.n))); Object.values(d.themeLists||{}).forEach(l=>l.forEach(([n])=>keys.add(key(n)))); });
+      Object.values(snapshot.combos||{}).forEach(c=>[...(c.included||[]),...(c.almost||[])].forEach(v=>(v.cards||[]).forEach(n=>keys.add(key(n))))); }
+    // card pictures and links aren't needed on the other side; leaving them out keeps the file smaller
+    const cards=[]; keys.forEach(k=>{ const d=CARDDB[k]; if(d&&d.name){ const {img,uri,...rest}=d; cards.push([k,rest]); } });
+    const data={app:"commander-forge",v:1,exportedAt:new Date().toISOString(),from:SERVER?"server":"claude",collection,decks:DECKMETA,builds,cards,snapshot};
     const stamp=new Date().toISOString().slice(0,10);
     await downloads.save({filename:`commander-forge-backup-${stamp}.json`,data:JSON.stringify(data)});
-    note.textContent=`Downloaded: ${countLine(backupCounts(collection,DECKMETA,builds))}, details for ${cards.length.toLocaleString()} cards.`;
+    note.textContent=`Downloaded: ${countLine(backupCounts(collection,DECKMETA,builds))}, details for ${cards.length.toLocaleString()} cards${snapshot?`, EDHREC data for ${Object.keys(snapshot.edh||{}).length} commander${Object.keys(snapshot.edh||{}).length===1?"":"s"} (snapshot ${ago(snapshot.at)})`:", no data snapshot yet"}.`;
   }catch(e){ note.innerHTML=`<span class="err">Couldn't make the backup: ${esc((e&&e.message)||String(e))}</span>`; }
   b.disabled=false;
 }
@@ -2745,6 +2962,7 @@ async function importBackup(btn){
     // card details first, so colors, types and costs show right away
     let nCards=0; (j.cards||[]).forEach(([k,d])=>{ if(k&&d&&d.name&&(!CARDDB[k]||(CARDDB[k].at||0)<(d.at||0))){ CARDDB[k]=d; keepCard(k); nCards++; } });
     if(!SERVER) await keepCardsInClaude(j.cards||[]);
+    if(!SERVER&&j.snapshot&&j.snapshot.edh){ SNAP=j.snapshot; await keepSnapInClaude(j.snapshot); }
     // collection and decks
     COLL.clear(); collLoadTuples(j.collection); reindexColl(); saveCollLocal();
     "abcdefghijklmnopqrstuvwxyz_".split("").forEach(b=>dirty.add(b)); await flushColl();
@@ -2918,6 +3136,8 @@ $("tabBuilder").addEventListener("click",()=>showView("builder"));
 $("tabColl").addEventListener("click",()=>showView("collection"));
 $("tabSync").addEventListener("click",()=>showView("sync"));
 $("syncDl").addEventListener("click",downloadBackup);
+$("snapRun").addEventListener("click",async()=>{ try{ await fetch("api/snapshot/run",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}); }catch(e){} snapPoll=1; renderSnap(); });
+$("snapDays").addEventListener("change",async e=>{ try{ await fetch("api/snapshot/settings",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({days:Number(e.target.value)})}); toast(Number(e.target.value)?"Snapshot schedule saved.":"Snapshots will only run when you click."); }catch(x){ toast("Couldn't save that setting."); } });
 $("syncFile").addEventListener("change",e=>{ readBackupFile(e.target.files&&e.target.files[0]); e.target.value=""; });
 $("syncPreview").addEventListener("click",e=>{ if(e.target.id==="syncGo") importBackup(e.target); if(e.target.id==="syncCancel"){ PENDING_BACKUP=null; $("syncPreview").innerHTML=""; } });
 $("collFile").addEventListener("change",e=>{ handleFile(e.target.files&&e.target.files[0]); e.target.value=""; });
@@ -2982,6 +3202,7 @@ $("deckGrid").addEventListener("click",e=>{
 $("deckDetail").addEventListener("change",e=>{
   if(e.target.matches&&e.target.matches("[data-swap]")&&OPENDECK){ const set=SWAPOFF[OPENDECK]=SWAPOFF[OPENDECK]||new Set(), i=Number(e.target.dataset.swap); if(e.target.checked) set.delete(i); else set.add(i); renderDecks(); return; }
   if(e.target.matches&&e.target.matches("[data-swback]")){ SWAPBACK.v=e.target.checked; renderDecks(); return; }
+  if(e.target.matches&&e.target.matches("[data-upo]")&&OPENDECK){ const k=e.target.dataset.upo, v=e.target.value; setMeta(OPENDECK,{upOpts:Object.assign(upOpts(OPENDECK),{[k]:k==="owned"?v:Number(v)})}); renderDecks(); return; }
   if(e.target.matches&&e.target.matches("[data-askch]")&&OPENDECK){ const id=OPENDECK+"|"+e.target.dataset.askch, set=ASKOFF[id]=ASKOFF[id]||new Set(); if(e.target.checked) set.delete(e.target.dataset.tag); else set.add(e.target.dataset.tag); renderDecks(); return; }
   const ps=e.target.closest("[data-dpre]"); if(ps&&OPENDECK){ setMeta(OPENDECK,{precon:ps.value}); renderDecks(); toast(ps.value==="none"?"This deck won't be compared with a precon.":"Questions will compare with "+ps.options[ps.selectedIndex].text.split(" · ")[0]+"."); return; }
   const sel=e.target.closest("[data-dcmd]"); if(!sel||!OPENDECK) return;
@@ -2994,6 +3215,13 @@ $("deckDetail").addEventListener("keydown",e=>{ if(e.key==="Enter"&&!e.shiftKey&
 $("deckDetail").addEventListener("click",e=>{
   const ex=e.target.closest("[data-ask-ex]"); if(ex&&OPENDECK){ askDeck(OPENDECK,ex.textContent); return; }
   const ap=e.target.closest("[data-askapply]"); if(ap&&OPENDECK){ applyAskChanges(OPENDECK,ap.dataset.askapply); return; }
+  const lk=e.target.closest("[data-lock],[data-noadd],[data-unlock],[data-unnoadd]");
+  if(lk&&OPENDECK){ e.preventDefault(); const m=DECKMETA[OPENDECK]||{}, ds=lk.dataset;
+    if(ds.lock!=null){ setMeta(OPENDECK,{locked:[...new Set([...(m.locked||[]),ds.lock])]}); dropSwaps(OPENDECK,x=>key(x.cut)===key(ds.lock)); toast(`${ds.lock} won't be suggested as a cut.`); }
+    if(ds.noadd!=null){ setMeta(OPENDECK,{noadd:[...new Set([...(m.noadd||[]),ds.noadd])]}); dropSwaps(OPENDECK,x=>key(x.add)===key(ds.noadd)); toast(`${ds.noadd} won't be suggested again.`); }
+    if(ds.unlock!=null) setMeta(OPENDECK,{locked:(m.locked||[]).filter(n=>n!==ds.unlock)});
+    if(ds.unnoadd!=null) setMeta(OPENDECK,{noadd:(m.noadd||[]).filter(n=>n!==ds.unnoadd)});
+    renderDecks(); return; }
   const b=e.target.closest("[data-dact]"); if(!b||!OPENDECK) return; const loc=OPENDECK, act=b.dataset.dact;
   if(act==="playtest") return openDeckInBuilder(loc,true);
   if(act==="open") return openDeckInBuilder(loc,false);

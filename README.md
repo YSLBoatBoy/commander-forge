@@ -53,13 +53,17 @@ Keys set as environment variables take priority over keys saved in the app. Keys
 
 Everything lives in one SQLite file: `/mnt/user/appdata/commander-forge/commander-forge.db`. It holds your collection, saved builds, AI settings and a cache of card data. It's included in normal appdata backups, and updates never touch it.
 
+## Data snapshot
+
+Under **Backup & sync → Data snapshot**, the server gathers what the upgrade advice needs: EDHREC numbers (synergy and how many decks run each card) for every deck's commander and its top three themes, card details and prices from Scryfall's daily bulk file (kept only for the cards that matter), and Commander Spellbook combos for each deck, including combos one card away. It runs weekly by default (change it there, or click **Make snapshot now**). EDHREC requests are spaced out to stay gentle on their free data feed. Backups include the snapshot, so the Claude version gets the same data.
+
 ## Updating
 
 Every push to `main` is tested and published as `ghcr.io/yslboatboy/commander-forge:latest`. On Unraid, go to **Docker**, click **Check for updates**, then **Apply update**. (Or install Watchtower to do it automatically.)
 
 ## Privacy and network
 
-The server only contacts: `api.scryfall.com`, `json.edhrec.com`, `backend.commanderspellbook.com`, `mtgjson.com`, and whichever AI service you choose. Card data requests are limited to those four hosts and cached, so the server can't be used to reach anything else on your network.
+The server only contacts: `api.scryfall.com` (and `data.scryfall.io` for the snapshot's bulk file), `json.edhrec.com`, `backend.commanderspellbook.com`, `mtgjson.com`, and whichever AI service you choose. Card data requests from the page are limited to those hosts and cached, so the server can't be used to reach anything else on your network.
 
 ## Development
 

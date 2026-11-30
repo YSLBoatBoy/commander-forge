@@ -458,3 +458,21 @@ aside{position:sticky;top:calc(12px + env(safe-area-inset-top,0px));display:grid
 .copybox-in{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px;display:grid;gap:8px;width:min(560px,100%)}
 .copybox-in textarea{min-height:220px;font:inherit;font-size:.85rem}
 .copybox-in .btn{justify-self:end}
+
+/* ---- deck health + upgrade options ---- */
+.uphealth{display:grid;gap:8px;padding:10px 12px;margin-bottom:10px;border:1px solid var(--line);border-radius:var(--r);background:var(--sunk)}
+.hchips{display:flex;flex-wrap:wrap;gap:6px}
+.hchip{display:inline-flex;align-items:baseline;gap:4px;padding:3px 9px;border-radius:99px;border:1px solid var(--line);background:var(--surface);font-size:.82rem}
+.hchip span{color:var(--muted);font-size:.74rem}
+.hchip.low{border-color:color-mix(in srgb,#d1553c 55%,transparent);background:color-mix(in srgb,#d1553c 12%,var(--surface))}
+.hchip.high{border-color:color-mix(in srgb,#d39b2a 55%,transparent);background:color-mix(in srgb,#d39b2a 12%,var(--surface))}
+.hchip.ok{border-color:color-mix(in srgb,var(--ok) 45%,transparent)}
+.hnotes{margin:0;padding-left:18px;font-size:.86rem}
+.upopts{display:flex;flex-wrap:wrap;gap:10px}
+.upopts .f{display:grid;gap:2px;font-size:.78rem;color:var(--muted)}
+.upopts select{font-size:.85rem}
+.swstat{display:flex;flex-wrap:wrap;gap:4px 12px;color:var(--muted);margin-top:2px}
+.swbtns{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:2px}
+.linkish{background:none;border:0;padding:0;color:var(--muted);text-decoration:underline;cursor:pointer;font:inherit;text-align:left}
+.linkish:hover{color:var(--accent)}
+.snapcard[hidden]{display:none}

@@ -12,7 +12,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 function loadPage({ storage = {} } = {}) {
   let src = fs.readFileSync(path.join(root, "public/js/app.js"), "utf8");
-  const hook = "globalThis.__T={get S(){return S},parseList,rowsToCards,parsePasted,collAddMany,owned,COLL,spent,exportText,deckCount,mainSize,runPlaytest,get PT(){return PT},applyPlaytest,preconsFor,preconText,get PRE(){return PRE},acMatch,parseLoose,pipCount,blockReason,fitBudget,enforceBracket,get CMDS(){return CMDS},describePlans,readPlansAnswer,setSample:(f)=>{sample=f;},loadExample,saveDeck,discardDeck,clearCollection,collSet,deleteLocation,moveLocation,decksList,ownedWhere,uniqueCards,commanderCandidates,deckCommanders,deckColors,deckSig,setMeta,describeDeck,suggestDeck,renameDeck,get DECKMETA(){return DECKMETA},ownedCandidates,checkOwned,useOwned,spinDeck,refine,deckPdf,deckPrintGroups,copyText,collText,loadMetaRemote,set CDB(v){cdb=v;cuid=v?'u1':null;},splitChanges,applyAskChanges,applySwaps,get SWAPOFF(){return SWAPOFF},openDeckInBuilder,deckBracket,typeGroup,askDeck,preconMatches,preconDiff,deckPrecon,get PREDATA(){return PRE},rulesBracket,ownedCommanders,ownedPoolFor,colorGroup,get SPIN(){return SPIN},setLive:(v)=>{LIVE=v;},putCard:(d)=>{CARDDB[key(d.name)]=d;},get DECKERR(){return DECKERR},save,buildsAll,get DIRTY(){return DIRTY}};\n";
+  const hook = "globalThis.__T={get S(){return S},parseList,rowsToCards,parsePasted,collAddMany,owned,COLL,spent,exportText,deckCount,mainSize,runPlaytest,get PT(){return PT},applyPlaytest,preconsFor,preconText,get PRE(){return PRE},acMatch,parseLoose,pipCount,blockReason,fitBudget,enforceBracket,get CMDS(){return CMDS},describePlans,readPlansAnswer,setSample:(f)=>{sample=f;},loadExample,saveDeck,discardDeck,clearCollection,collSet,deleteLocation,moveLocation,decksList,ownedWhere,uniqueCards,commanderCandidates,deckCommanders,deckColors,deckSig,setMeta,describeDeck,suggestDeck,renameDeck,get DECKMETA(){return DECKMETA},ownedCandidates,checkOwned,useOwned,spinDeck,refine,cardRoles,deckHealth,upgradeCandidates,suggestDeck,set SNAPV(v){SNAP=v;},deckPdf,deckPrintGroups,copyText,collText,loadMetaRemote,set CDB(v){cdb=v;cuid=v?'u1':null;},splitChanges,applyAskChanges,applySwaps,get SWAPOFF(){return SWAPOFF},openDeckInBuilder,deckBracket,typeGroup,askDeck,preconMatches,preconDiff,deckPrecon,get PREDATA(){return PRE},rulesBracket,ownedCommanders,ownedPoolFor,colorGroup,get SPIN(){return SPIN},setLive:(v)=>{LIVE=v;},putCard:(d)=>{CARDDB[key(d.name)]=d;},get DECKERR(){return DECKERR},save,buildsAll,get DIRTY(){return DIRTY}};\n";
   src = src.replace("// ================= boot =================", hook + "// ================= boot =================");
   const data = {
     cmdData: fs.readFileSync(path.join(root, "public/data/commanders.json"), "utf8"),
@@ -545,3 +545,68 @@ test("decklist PDF is grouped like the card type view", async () => {
   require_fs().writeFileSync((process.env.PDF_OUT || "/dev/null").replace(/\.pdf$/, "-big.pdf"), pdf2);
 });
 function require_fs() { return fs; }
+
+test("upgrade engine: roles, health, data-picked candidates and checked AI picks", async () => {
+  const { T } = loadPage();
+  await new Promise((r) => setImmediate(r));
+  const put = (name, type, text, extra = {}) => T.putCard({ name, type, text, mv: 2, ci: ["U"], legal: "legal", mana: "{1}{U}", usd: 1, ...extra });
+  put("Yennett, Cryptic Sovereign", "Legendary Creature — Sphinx", "Flying, menace, vigilance. Whenever Yennett attacks, reveal the top card of your library.", { ci: ["W", "U", "B"] });
+  put("Arcane Signet", "Artifact", "{T}: Add one mana of any color in your commander's color identity.", { ci: [] });
+  put("Counterspell", "Instant", "Counter target spell.");
+  put("Brainstorm", "Instant", "Draw three cards, then put two cards from your hand on top of your library in any order.");
+  put("Damnation", "Sorcery", "Destroy all creatures. They can't be regenerated.", { ci: ["B"] });
+  put("Pet Card", "Creature — Bird", "Flying");
+  put("Dud Card", "Creature — Bird", "Flying");
+  put("Command Tower", "Land", "{T}: Add one mana of any color in your commander's color identity.", { ci: [], prod: ["W", "U", "B"] });
+  put("Swords to Plowshares", "Instant", "Exile target creature. Its controller gains life equal to its power.", { ci: ["W"] });
+  put("Rhystic Study", "Enchantment", "Whenever an opponent casts a spell, you may draw a card unless that player pays {1}.", { gc: true });
+  put("Smothering Tithe", "Enchantment", "Whenever an opponent draws a card, you may create a Treasure token unless that player pays {2}.", { ci: ["W"], gc: true });
+  put("Expensive Card", "Artifact", "{T}: Add two mana.", { ci: [], usd: 80 });
+  put("Red Card", "Instant", "Deal 3 damage to any target.", { ci: ["R"] });
+  put("Armageddon", "Sorcery", "Destroy all lands.", { ci: ["W"] });
+  T.collAddMany(["Yennett, Cryptic Sovereign", "Arcane Signet", "Counterspell", "Brainstorm", "Damnation", "Pet Card", "Dud Card", "Command Tower"].map((n) => ({ n, q: 1 })).concat([{ n: "Island", q: 20 }]), "add", "Yennett");
+  T.collAddMany([{ n: "Swords to Plowshares", q: 1 }], "add", "");
+  T.setMeta("Yennett", { commanders: ["Yennett, Cryptic Sovereign"], locked: ["Pet Card"], upOpts: { maxPrice: 10, bracket: 3 } });
+  // roles from rules text
+  assert.deepEqual(plain([...T.cardRoles("Arcane Signet")]), ["ramp"]);
+  assert.ok(T.cardRoles("Counterspell").has("removal"));
+  assert.ok(T.cardRoles("Brainstorm").has("draw"));
+  assert.ok(T.cardRoles("Damnation").has("wipe"));
+  assert.ok(T.cardRoles("Smothering Tithe").has("ramp"));
+  assert.deepEqual(plain([...T.cardRoles("Island")]), ["land"]);
+  // health
+  const h = T.deckHealth("Yennett");
+  assert.equal(h.counts.land, 21); assert.equal(h.counts.ramp, 1);
+  assert.ok(h.notes.some((n) => n.role === "land" && n.need) && h.notes.some((n) => n.role === "ramp" && n.need));
+  // snapshot data for the commander
+  const pool = [["Swords to Plowshares", 40, 70], ["Rhystic Study", 30, 60], ["Smothering Tithe", 20, 50], ["Expensive Card", 50, 40], ["Red Card", 60, 90], ["Armageddon", 10, 20], ["Counterspell", 20, 55], ["Dud Card", -10, 1]];
+  T.SNAPV = { at: Date.now(), edh: { "yennett-cryptic-sovereign": { numDecks: 1000, pool: pool.map(([n, syn, inc]) => ({ n, syn, inc, decks: inc * 10 })) } }, combos: {} };
+  const C = T.upgradeCandidates("Yennett", T.SNAPV_ || { pool: pool.map(([n, syn, inc]) => ({ n, syn, inc })) });
+  const adds = C.adds.map((c) => c.n);
+  assert.ok(!adds.includes("Counterspell"), "already in the deck");
+  assert.ok(!adds.includes("Red Card"), "outside the colors");
+  assert.ok(!adds.includes("Expensive Card"), "over the price cap");
+  assert.ok(!adds.includes("Armageddon"), "land denial isn't allowed in bracket 3");
+  assert.equal(adds.filter((n) => ["Rhystic Study", "Smothering Tithe"].includes(n)).length, 2, "bracket 3 leaves room for up to 3 Game Changers");
+  assert.equal(adds[0], "Swords to Plowshares", "the owned spare copy ranks first");
+  const cuts = C.cuts.map((c) => c.n);
+  assert.equal(cuts[0], "Dud Card"); assert.ok(!cuts.includes("Pet Card"), "locked"); assert.ok(!cuts.includes("Yennett, Cryptic Sovereign"));
+  // the AI's picks are checked against the lists
+  let prompt = "";
+  const fake = (i, o) => Promise.resolve({ text: "" }); fake.json = async (input) => { prompt = input;
+    return { summary: "Needs ramp and lands.", howToPlay: ["Attack with Yennett"], swaps: [
+      { add: "Swords to Plowshares", cut: "Dud Card", role: "removal", why: "x" }, { add: "Red Card", cut: "Damnation", why: "off-color" },
+      { add: "Made Up Card", cut: "Brainstorm" }, { add: "Smothering Tithe", cut: "Pet Card", why: "locked cut" }, { add: "Rhystic Study", cut: "Dud Card", why: "same cut twice" } ] }; };
+  T.setSample(fake);
+  await T.suggestDeck("Yennett");
+  assert.match(prompt, /ADD CANDIDATES/); assert.match(prompt, /Counter target spell/, "rules text is in the prompt");
+  assert.match(prompt, /Ramp 1 \(typical 9–12\)/);
+  const sg = T.DECKMETA.Yennett.sugg;
+  assert.equal(sg.swaps[0].add, "Swords to Plowshares"); assert.equal(sg.swaps[0].ai.owned, "binder"); assert.equal(sg.swaps[0].ci.inc, 1);
+  assert.ok(!sg.swaps.some((x) => x.add === "Red Card" || x.add === "Made Up Card"));
+  assert.ok(sg.dropped.includes("Red Card") && sg.dropped.includes("Made Up Card"));
+  assert.ok(!sg.swaps.some((x) => x.cut === "Pet Card"), "a locked card is never cut");
+  assert.equal(sg.swaps.filter((x) => x.cut === "Dud Card").length, 1);
+  assert.equal(sg.data, "snapshot");
+  T.SNAPV = null;
+});

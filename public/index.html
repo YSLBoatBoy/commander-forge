@@ -268,6 +268,13 @@
         <button type="button" class="btn primary" id="syncDl">Download backup</button>
         <span class="note" id="syncDlNote"></span>
       </div>
+      <div class="synccard snapcard" id="snapCard" hidden>
+        <h3>Data snapshot</h3>
+        <p class="small muted">Your server gathers EDHREC numbers for every deck's commander, card details and prices from Scryfall, and combos from Commander Spellbook. Upgrade suggestions use it, and backups include it, so the Claude version gets it too.</p>
+        <div id="snapInfo" class="small"></div>
+        <div class="row"><button type="button" class="btn primary" id="snapRun">Make snapshot now</button>
+          <label class="f small">Refresh<select id="snapDays"><option value="0">Only when I click</option><option value="1">Every day</option><option value="3">Every 3 days</option><option value="7">Every week</option><option value="14">Every 2 weeks</option></select></label></div>
+      </div>
       <div class="synccard">
         <h3>2. Import a backup</h3>
         <p class="small muted">Replaces the collection and decks here with the ones in the file. Saved builds in the file are added (same names are replaced).</p>
