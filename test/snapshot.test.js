@@ -18,7 +18,9 @@ function fakeNet(calls) {
     if (u === "https://json.edhrec.com/pages/commanders/yennett-cryptic-sovereign.json") return Response.json(edhPage([["Counterspell", 20, 600], ["Approach of the Second Sun", 61, 700], ["Sol Ring", -5, 950]], [["topdeck", "Topdeck", 361], ["sphinxes", "Sphinxes", 169]]));
     if (u === "https://json.edhrec.com/pages/commanders/yennett-cryptic-sovereign/topdeck.json") return Response.json(edhPage([["Scroll Rack", 70, 300]]));
     if (u.startsWith("https://json.edhrec.com/")) return new Response("{}", { status: 404 });
-    if (u === "https://api.scryfall.com/bulk-data/oracle-cards") return Response.json({ object: "bulk_data", download_uri: "https://data.scryfall.io/oracle-cards/oracle-cards-20261130.json" });
+    // like the real API: the single-type URL only answers to the underscore name; the list always works
+    if (u === "https://api.scryfall.com/bulk-data/oracle_cards") return Response.json({ object: "error", code: "not_found" }, { status: 404 });
+    if (u === "https://api.scryfall.com/bulk-data") return Response.json({ object: "list", data: [{ type: "default_cards", download_uri: "https://data.scryfall.io/default-cards/x.json" }, { type: "oracle_cards", download_uri: "https://data.scryfall.io/oracle-cards/oracle-cards-20261130.json" }] });
     if (u.startsWith("https://data.scryfall.io/")) {
       const all = JSON.stringify([card("Counterspell"), card("Approach of the Second Sun", { mana_cost: "{6}{W}", color_identity: ["W"], type_line: "Sorcery" }), card("Sol Ring", { color_identity: [], type_line: "Artifact", mana_cost: "{1}" }),
         card("Scroll Rack"), card("Some Unrelated Card"), card("Fire // Ice", { card_faces: [{ name: "Fire", mana_cost: "{1}{R}" }, { name: "Ice", mana_cost: "{1}{U}" }], mana_cost: undefined })]);

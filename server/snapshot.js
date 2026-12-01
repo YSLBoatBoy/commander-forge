@@ -81,8 +81,14 @@ export function createSnapshotter({ db, fetchImpl = fetch, log = console.log, de
   async function bulkCards(needed) {
     const last = db.kvGet("snap_bulk", null);
     if (last && Date.now() - last.at < BULK_MAX_AGE_MS) { const had = new Set(last.keys); if (needed.every((k) => had.has(k))) return { kept: 0, reused: true }; }
-    const meta = await proxyFetch(db, "https://api.scryfall.com/bulk-data/oracle-cards", { fetchImpl });
-    let uri; try { uri = JSON.parse(meta.body).download_uri; } catch {}
+    // Scryfall's bulk type is "oracle_cards"; if that ever changes, find it in the full list.
+    let uri;
+    const meta = await proxyFetch(db, "https://api.scryfall.com/bulk-data/oracle_cards", { fetchImpl });
+    try { uri = JSON.parse(meta.body).download_uri; } catch {}
+    if (!uri) {
+      const all = await proxyFetch(db, "https://api.scryfall.com/bulk-data", { fetchImpl });
+      try { const d = (JSON.parse(all.body).data || []).find((x) => x.type === "oracle_cards"); uri = d && d.download_uri; } catch {}
+    }
     if (!uri || !/^https:\/\/data\.scryfall\.io\//.test(uri)) throw new Error("Scryfall didn't give a bulk data link.");
     const res = await fetchImpl(uri, { headers: { "User-Agent": UA, Accept: "application/json" }, signal: AbortSignal.timeout(10 * 60e3) });
     if (!res.ok || !res.body) throw new Error(`Scryfall bulk download failed (${res.status}).`);
