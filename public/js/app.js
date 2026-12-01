@@ -212,6 +212,8 @@ const SCRY_MISS=new Set();
 // keepStale: true for the collection view, which only needs colors, types and costs (those don't change), not fresh prices.
 async function scryNames(names, onProgress, keepStale){
   if(!LIVE) return;
+  // In Claude every lookup drives the desktop browser page by page, so cards already here are used as they are.
+  if(!SERVER) keepStale=true;
   const old=Date.now()-CARD_STALE_MS;
   const todo=[...new Set(names.map(n=>String(n||"").trim()).filter(n=>{ if(!n||SCRY_MISS.has(key(n))||BASIC_NAMES.test(n)) return false; const d=CARDDB[key(n)]; return !d||(!keepStale&&(d.at||0)<old); }))];
   for(let i=0;i<todo.length;i+=20){
@@ -1495,9 +1497,12 @@ function cardCi(n){ const d=CARDDB[key(n)]; if(d) return d.ci; const c=cmdInfo(n
 function colorGroup(n){ if(BASIC_NAMES.test(n)) return 7; const d=CARDDB[key(n)]; if(d&&isLandCard(n,d)) return 7; const ci=cardCi(n); if(!ci) return 8; return ci.length>1?5:ci.length?"WUBRG".indexOf(ci[0]):6; }
 function ciKey(n){ const ci=cardCi(n)||[]; return ["W","U","B","R","G"].filter(c=>ci.includes(c)).join(""); }
 let colorsLoading=false;
+let COLL_LOOKUP_OK=false;   // Claude version: whole-collection lookups only after a click
 async function loadCollColors(rows){
   if(colorsLoading||!LIVE) { if(!LIVE&&($("collSort").value==="color"||COLLCF.size)&&rows.some(v=>colorGroup(v.n)===8)) $("collNote").textContent="Colors and mana costs need live card data, so some cards show as “not known yet”."; return; }
   const need=[...new Set(rows.filter(v=>!CARDDB[key(v.n)]&&!SCRY_MISS.has(key(v.n))&&!BASIC_NAMES.test(v.n)).map(v=>v.n))]; if(!need.length){ $("collNote").textContent=""; return; }
+  if(!SERVER&&!COLL_LOOKUP_OK){ $("collNote").innerHTML=`${need.length.toLocaleString()} card${need.length===1?" has":"s have"} no details yet. <button type="button" class="linkish" id="collLookup">Look ${need.length===1?"it":"them"} up</button> (uses the Claude app's browser and can take a while), or import a fresh backup from Unraid.`; return; }
+  COLL_LOOKUP_OK=false;
   colorsLoading=true;
   await liveTry(()=>scryNames(need,(d,t)=>{ if(t>40) $("collNote").textContent=`Looking up your cards once (they're kept for next time)… ${d} / ${t}`; },true));
   colorsLoading=false; $("collNote").textContent=""; renderCollection();
@@ -1539,7 +1544,12 @@ function hashStr(s){ let h=5381; for(let i=0;i<s.length;i++) h=((h<<5)+h+s.charC
 function deckSig(loc){ return hashStr(deckEntries(loc).map(v=>v.q+" "+key(v.n)).sort().join("|")+"#"+deckCommanders(loc).map(key).join("+")); }
 let CMDSET=null;
 function isCommanderName(n){ if(!CMDSET&&CMDS.length) CMDSET=new Set(CMDS.flatMap(c=>{ const k=key(c.n); return [k,k.split(" // ")[0]]; })); const k=key(n); return !!CMDSET&&(CMDSET.has(k)||CMDSET.has(k.split(" // ")[0])); }
-function cmdInfo(n){ const k=key(n).split(" // ")[0]; return CMDS.find(c=>key(c.n)===key(n)||key(c.n).split(" // ")[0]===k)||null; }
+// Commander lookups by name (an index, built once: scanning ~3,000 commanders per call made My collection take seconds).
+let CMDINDEX=null;
+function cmdInfo(n){
+  if(!CMDINDEX||CMDINDEX.size===0&&CMDS.length){ CMDINDEX=new Map(); CMDS.forEach(c=>{ const k=key(c.n); if(!CMDINDEX.has(k)) CMDINDEX.set(k,c); const f=k.split(" // ")[0]; if(!CMDINDEX.has(f)) CMDINDEX.set(f,c); }); }
+  const k=key(n); return CMDINDEX.get(k)||CMDINDEX.get(k.split(" // ")[0])||null;
+}
 function commanderCandidates(loc){
   return deckEntries(loc).filter(v=>{ const d=CARDDB[key(v.n)]; return isCommanderName(v.n)||(d&&/legendary/i.test(d.type)&&/creature|planeswalker/i.test(d.type)); }).map(v=>v.n).sort((a,b)=>a.localeCompare(b));
 }
@@ -1566,7 +1576,11 @@ function cardFacts(n){ const d=CARDDB[key(n)], t=(d&&d.text)||""; return {gc:isG
 function deckBracket(loc){
   const names=[...new Set(deckEntries(loc).map(v=>v.n).concat(deckCommanders(loc)))];
   const gc=[], mld=[], xt=[]; names.forEach(n=>{ const f=cardFacts(n); if(f.gc) gc.push(n); if(f.mld) mld.push(n); if(f.xturn) xt.push(n); });
-  const m=DECKMETA[loc]||{}, sig=deckSig(loc), cb=m.combos&&m.combos.sig===sig?m.combos:null;
+  const m=DECKMETA[loc]||{}, sig=deckSig(loc);
+  let cb=m.combos&&m.combos.sig===sig?m.combos:null;
+  // the data snapshot's combos (made for this deck on Unraid) count too
+  const sc=SNAP&&SNAP.combos&&SNAP.combos[loc];
+  if(!cb&&sc&&Array.isArray(sc.included)){ const here=new Set(deckEntries(loc).map(v=>key(v.n))); cb={list:sc.included.filter(v=>v.cards.length===2&&v.cards.every(n=>here.has(key(n)))&&(v.makes||[]).some(x=>/infinite|win the game/i.test(x))).map(v=>v.cards.join(" + "))}; }
   const two=cb?cb.list:[];
   let floor=1; const why=[];
   if(gc.length){ floor=Math.max(floor,gc.length>3?4:3); why.push(`${gc.length} Game Changer${gc.length>1?"s":""} (${gc.slice(0,6).join(", ")}${gc.length>6?"…":""})`+(gc.length>3?": more than 3 means bracket 4":"")); }
@@ -1582,6 +1596,7 @@ const bracketBadge = b => `<span class="bkt b${b.level}" title="${esc("Bracket "
 const COMBOBUSY={};
 async function checkDeckCombos(loc){
   if(!LIVE||COMBOBUSY[loc]) return; const m=DECKMETA[loc]||{}, sig=deckSig(loc); if(m.combos&&m.combos.sig===sig) return;
+  if(!SERVER) return;   // in Claude the snapshot's combos are used instead (deckBracket)
   const names=[...new Set(deckEntries(loc).filter(v=>!BASIC_NAMES.test(v.n)).map(v=>v.n).concat(deckCommanders(loc)))]; if(names.length<10) return;
   COMBOBUSY[loc]=true; const has=new Set(names.flatMap(n=>[key(n),key(n).split(" // ")[0]])); const ci=(deckColors(loc).join("")||"wubrg").toLowerCase();
   const list=[]; const seen=new Set();
@@ -3167,6 +3182,7 @@ $("pasteBtn").addEventListener("click",()=>{ const list=parsePasted($("pasteList
 $("collSearch").addEventListener("input",()=>{ collLimit=150; renderCollection(); });
 $("collSort").addEventListener("change",renderCollection);
 $("collColors").addEventListener("click",e=>{ const b=e.target.closest("[data-cg]"); if(!b) return; if(b.dataset.cg==="all") COLLCF.clear(); else { const g=Number(b.dataset.cg); COLLCF.has(g)?COLLCF.delete(g):COLLCF.add(g); } collLimit=150; renderCollection(); });
+$("collNote").addEventListener("click",e=>{ if(e.target.id==="collLookup"){ COLL_LOOKUP_OK=true; $("collNote").textContent="Looking up cards…"; loadCollColors([...COLL.values()]); } });
 $("collTable").addEventListener("mousemove",peek);
 $("collTable").addEventListener("mouseleave",()=>{ if(peekEl) peekEl.hidden=true; });
 $("collTable").addEventListener("click",e=>{
