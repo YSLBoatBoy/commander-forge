@@ -766,3 +766,105 @@ test("no budget, stay at this bracket: any price, no owned bias, bracket pinned,
   T.setNoBudget("Lathril", false); assert.equal(T.upOpts("Lathril").owned, "prefer"); assert.equal(T.upOpts("Lathril").bracket, 0);
   T.SNAPV = null;
 });
+
+test("playgroup deck: quantities count, commander taken from the first line, full list goes to the game", async () => {
+  const { T } = loadPage();
+  await new Promise((r) => setImmediate(r));
+  T.CMDS.push({ n: "Ureni of the Unwritten", ci: ["G", "U", "R"] });
+  const D = T.wsDraft("X"); D.pod = { name: "Ureni dragons", list: `1 Ureni of the Unwritten (TDC) 9
+1 Aerith's Curaga Magic (SLD) 1872 *F*
+1 Aggravated Assault (SLD) 2691
+1 An Offer You Can't Refuse (SNC) 464
+1 Ancient Bronze Dragon (SLD) 2487
+1 Ancient Silver Dragon (CLB) 56
+1 Ancient Tomb (EOS) 1
+1 Astral Dragon (CLB) 613
+1 Atarka, World Render (TDC) 281
+1 Atsushi, the Blazing Sky (NEO) 134
+1 Balefire Dragon (CMM) 207
+1 Birds of Paradise (PLST) CN2-176
+1 Blasphemous Act (PIP) 188
+1 Bloomvine Regent / Claim Territory (TDM) 381
+1 Cinder Glade (EOC) 154
+1 Circuitous Route (ZNC) 62
+1 Command Tower (FDC) 3 *F*
+1 Deceptive Frostkite (TDC) 59
+1 Delighted Halfling (HOC) 25
+1 Dragon of Mount Gulg (FCA) 12
+1 Dragon Tempest (GN3) 74
+1 Dragonback Assault (TDM) 355
+1 Encroaching Dragonstorm (TDM) 424
+1 Essence Flux (JMP) 151
+1 Exotic Orchard (C20) 273
+1 Fanatic of Rhonas (MH3) 458
+5 Forest (J25) 93
+1 Goldspan Dragon (KHM) 139
+1 Greater Good (SLD) 1693
+1 Haven of the Spirit Dragon (SCD) 304
+1 Hellkite Tyrant (FIC) 295
+1 Herd Heirloom (TDM) 144
+1 Hexing Squelcher (ECL) 317
+1 Hide on the Ceiling (SPM) 249
+1 Hinterland Harbor (DRC) 160
+5 Island (J25) 84
+1 Karplusan Forest (PLST) M3C-351
+1 Ketria Triome (IKO) 310
+1 Klauth, Unrivaled Ancient (PLST) AFC-50
+1 Lathliss, Dragon Queen (J25) 74
+1 Maelstrom of the Spirit Dragon (PTDM) 260p
+1 Mana Drain (CMR) 80
+1 Marang River Regent / Coil and Catch (TDM) 51
+1 Migration Path (TDC) 262
+1 Miirym, Sentinel Wyrm (CLB) 284
+1 Misty Rainforest (ZEN) 220
+5 Mountain (J25) 91
+1 Nature's Lore (SLD) 867 *F*
+1 Newfound Adventure (FCA) 45
+1 Old Gnawbone (AFR) 296
+1 Paths of the Dead (LTC) 362
+1 Planar Engineering (SOS) 158
+1 Raise the Palisade (LTC) 23
+1 Rampant Growth (FIC) 313
+1 Reality Shift (ECC) 68
+1 Rhythm of the Wild (SLD) 1740
+1 Roaming Throne (LCI) 344
+1 Rootbound Crag (DRC) 168
+1 Sakura-Tribe Elder (SCD) 208
+1 Sarkhan, Soul Aflame (TDC) 301
+1 Savage Ventmaw (SCD) 240
+1 Scalding Tarn (MH2) 254
+1 Scion of Draco (MH2) 234
+1 Scourge of Valkas (SLD) 1490★ *F*
+1 Scroll Rack (CMR) 337
+1 Shared Roots (SOA) 58
+1 Shivan Reef (DRC) 170
+1 Skyshroud Claim (EOC) 107
+1 Smaug the Magnificent (HOB) 110
+1 Smuggler's Surprise (POTJ) 180p *F*
+1 Sol Ring (MSC) 212
+1 Steel Hellkite (BRC) 163
+1 Stomping Ground (EOE) 283
+1 Sulfur Falls (DRC) 173
+1 Teferi's Time Twist (WAR) 72
+1 Temur Ascendancy (TDC) 305
+1 Terror of the Peaks (OTJ) 149
+1 Thornspire Verge (DSK) 333
+1 Three Visits (FIC) 315
+1 Training Center (CMM) 665
+1 Training Compound (MSH) 384
+1 Twinflame Tyrant (FDN) 469
+1 Utvara Hellkite (RVR) 342
+1 Valley Farmstead (SLD) 2813
+1 Vastwood Surge (ZNR) 217
+1 Wild Rose Rebellion (FCA) 4
+1 Wooded Foothills (KTK) 249
+1 Yavimaya Coast (C20) 322` };
+  T.wsAddPod("X");
+  const p = T.DECKMETA.__pod.decks[0];
+  assert.equal(p.count, 100, "5 Forest counts as 5");
+  assert.equal(p.cmd, "Ureni of the Unwritten");
+  assert.ok(!p.cards.includes("Ureni of the Unwritten"));
+  assert.ok(p.cards.includes("Bloomvine Regent // Claim Territory"), "split names use //");
+  const info = T.wsOppInfo("p:" + p.id);
+  assert.equal(info.count, 100); assert.ok(!info.cards.includes("Forest"), "basics left out of the card list"); assert.equal(info.cards.length, 84);
+});

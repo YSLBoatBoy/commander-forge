@@ -2334,18 +2334,24 @@ function wsOppInfo(v){
   if(!v) return null; const t=v.slice(0,2), id=v.slice(2);
   const listNames = names => [...new Set(names.filter(n=>!BASIC_NAMES.test(n)))];
   if(t==="a:"){ const a=WS_ARCH.find(x=>x.id===id); return a?{name:a.name,cmd:a.cmd,plan:a.plan,cards:[],src:"built-in"}:null; }
-  if(t==="p:"){ const p=wsPod().find(x=>x.id===id); return p?{name:p.name,cmd:p.cmd||"",plan:p.plan||"",cards:p.cards||[],src:"playgroup",bracket:p.bracket||0}:null; }
+  if(t==="p:"){ const p=wsPod().find(x=>x.id===id); return p?{name:p.name,cmd:p.cmd||"",plan:p.plan||"",cards:listNames(p.cards||[]),count:p.count||0,src:"playgroup",bracket:p.bracket||0}:null; }
   if(t==="d:"){ if(!decksList().some(d=>d.name===id)) return null; const m=DECKMETA[id]||{}, cm=deckCommanders(id); return {name:id,cmd:cm.join(" + "),plan:(m.desc&&m.desc.summary)||((m.ws||{}).goal||{}).text||"",cards:listNames(deckEntries(id).map(x=>x.n).filter(n=>!cm.includes(n))),src:"your deck"}; }
   if(t==="c:"){ const i=(PRE&&PRE.d||[]).findIndex((_,j)=>preconId(j)===id); if(i<0) return null; const d=PRE.d[i]; const cm=d[3].map(ci=>PRE.n[ci]); return {name:preconLabel(i),cmd:cm.join(" + "),plan:"",cards:listNames([...preconCounts(i).values()].map(x=>x.n).filter(n=>!cm.includes(n))),src:"precon"}; }
   return null;
 }
-function wsOppText(o,seat){ return `Seat ${seat}: ${o.name} — commander ${o.cmd||"(pick a fitting one)"}${o.plan?". Plan: "+o.plan:""}${o.cards.length?`. Cards in this deck (play from these): ${o.cards.slice(0,70).join("; ")}`:""}`; }
+function wsOppText(o,seat){ return `Seat ${seat}: ${o.name} — commander ${o.cmd||"(pick a fitting one)"}${o.plan?". Plan: "+o.plan:""}${o.cards.length?`. Cards in this deck besides basic lands (play from these): ${o.cards.slice(0,120).join("; ")}`:""}`; }
 function wsAddPod(loc){
   const P=wsDraft(loc).pod, name=String(P.name||"").trim().slice(0,60); if(!name){ toast("Give the playgroup deck a name first."); return; }
-  const rows=parseList(P.list||""); const cards=[...new Set(rows.map(r=>r.n))].slice(0,110);
-  let cmd=String(P.cmd||"").trim().slice(0,120); const cmdRow=rows.find(r=>/^commanders?$/.test(r.sec)); if(!cmd&&cmdRow) cmd=cmdRow.n;
-  const pod=wsPod().concat([{id:Date.now().toString(36),name,cmd,plan:String(P.plan||"").trim().slice(0,400),cards:cards.filter(n=>key(n)!==key(cmd)),bracket:Number(P.bracket)||0,at:Date.now()}]);
-  DECKMETA.__pod={decks:pod}; persistMeta(); WSD[loc].pod={}; renderDecks(); toast(`Added “${name}” to your playgroup${cards.length?` with ${cards.length} cards`:""}.`);
+  const rows=parseList(P.list||"").map(r=>Object.assign({},r,{n:r.n.replace(/\s+\/\s+/," // ")}));   // "A / B" -> "A // B"
+  let cmd=String(P.cmd||"").trim().slice(0,120); const cmdRow=rows.find(r=>/^commanders?$/.test(r.sec));
+  if(!cmd&&cmdRow) cmd=cmdRow.n;
+  if(!cmd&&rows[0]&&rows[0].q===1&&isCommanderName(rows[0].n)) cmd=rows[0].n;   // Moxfield/Archidekt exports usually list the commander first
+  // keep each name once (with its count) so basics like "5 Forest" count as 5 cards
+  const qty=new Map(); rows.forEach(r=>{ const k=key(r.n); const x=qty.get(k)||{n:r.n,q:0}; x.q+=Number(r.q)||1; qty.set(k,x); });
+  const all=[...qty.values()], count=all.reduce((a,x)=>a+x.q,0);
+  const cards=all.filter(x=>key(x.n)!==key(cmd)).map(x=>x.n).slice(0,150);
+  const pod=wsPod().concat([{id:Date.now().toString(36),name,cmd,plan:String(P.plan||"").trim().slice(0,400),cards,count,bracket:Number(P.bracket)||0,at:Date.now()}]);
+  DECKMETA.__pod={decks:pod}; persistMeta(); WSD[loc].pod={}; renderDecks(); toast(`Added “${name}” to your playgroup${count?` with ${count} cards${cmd?`, commander ${cmd}`:""}`:""}.`);
 }
 function wsDelPod(id){ DECKMETA.__pod={decks:wsPod().filter(p=>p.id!==id)}; persistMeta(); renderDecks(); }
 
@@ -2602,10 +2608,10 @@ function wsPanel(loc){
       <button type="button" class="btn small" data-ws="hand">${H?"Draw another hand":"Draw a sample hand"}</button></div>`;
   // 5 sims
   const opps=wsOpps(loc), run=(ws.runs||[])[0];
-  const oppUi=`<div class="ws-opps">${opps.map((v,i)=>{ const info=wsOppInfo(v); return `<label class="f">Opponent ${i+1}<select data-wsopp="${i}">${wsOppOptions(loc,v)}</select><span class="small muted">${esc(info?(info.cards.length?`${info.cards.length} cards known`:"Claude plays a typical list")+(info.plan?" · "+info.plan:""):"")}</span></label>`; }).join("")}</div>
+  const oppUi=`<div class="ws-opps">${opps.map((v,i)=>{ const info=wsOppInfo(v); return `<label class="f">Opponent ${i+1}<select data-wsopp="${i}">${wsOppOptions(loc,v)}</select><span class="small muted">${esc(info?(info.cards.length?`${info.count||info.cards.length} cards known`:"Claude plays a typical list")+(info.plan?" · "+info.plan:""):"")}</span></label>`; }).join("")}</div>
     <details class="ws-pod"${D.podOpen?" open":""}><summary data-ws="podToggle">Your playgroup's decks (${wsPod().length})</summary>
       <div class="small muted">Add the decks your friends actually play so the simulations face them. A name and commander is enough; paste a decklist (Moxfield, Archidekt or plain "1 Card Name" lines) to make it play their real cards.</div>
-      ${wsPod().length?`<ul class="ws-games">${wsPod().map(x=>`<li><b>${esc(x.name)}</b>${x.cmd?` · ${esc(x.cmd)}`:""} <span class="muted small">${x.cards.length?x.cards.length+" cards":"commander only"}${x.plan?" · "+esc(x.plan):""}</span> <button type="button" class="linkish small" data-wspoddel="${esc(x.id)}">Remove</button></li>`).join("")}</ul>`:""}
+      ${wsPod().length?`<ul class="ws-games">${wsPod().map(x=>`<li><b>${esc(x.name)}</b>${x.cmd?` · ${esc(x.cmd)}`:""} <span class="muted small">${x.count?x.count+" cards":x.cards.length?x.cards.length+" different cards":"commander only"}${x.plan?" · "+esc(x.plan):""}</span> <button type="button" class="linkish small" data-wspoddel="${esc(x.id)}">Remove</button></li>`).join("")}</ul>`:""}
       <div class="row ws-row"><label class="f">Name<input type="text" data-wsp="name" maxlength="60" value="${esc(D.pod.name||"")}" placeholder="Mike's elves"></label><label class="f">Commander<input type="text" data-wsp="cmd" maxlength="120" value="${esc(D.pod.cmd||"")}" placeholder="Lathril, Blade of the Elves"></label></div>
       <label class="f">How it plays (optional)<input type="text" data-wsp="plan" maxlength="400" value="${esc(D.pod.plan||"")}" placeholder="Fast elf tokens, wins with Craterhoof"></label>
       <label class="f">Decklist (optional)<textarea data-wsp="list" rows="3" placeholder="1 Llanowar Elves&#10;1 Elvish Archdruid&#10;…">${esc(D.pod.list||"")}</textarea></label>
