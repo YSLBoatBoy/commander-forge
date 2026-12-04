@@ -1744,11 +1744,13 @@ const BASIC_MANA={plains:["W"],island:["U"],swamp:["B"],mountain:["R"],forest:["
 function upOpts(loc){ return Object.assign({bracket:0,maxPrice:0,owned:"prefer"},(DECKMETA[loc]||{}).upOpts||{}); }
 
 // ---- the shortlists ----
-function upgradeCandidates(loc,edh){
+function upgradeCandidates(loc,edh,extra){
+  extra=extra||{}; const cutFirst=new Set((extra.cutFirst||[]).map(key));
   const m=DECKMETA[loc]||{}, o=upOpts(loc), em=edhMap(edh), cmds=new Set(deckCommanders(loc).map(key));
   const locked=new Set((m.locked||[]).map(key)), noadd=new Set((m.noadd||[]).map(key));
   const here=new Set(deckEntries(loc).map(v=>key(v.n)));
   const health=deckHealth(loc), need={}; health.notes.forEach(x=>{ if(x.need) need[x.role]=x.need; });
+  (extra.needRoles||[]).forEach(r=>{ if(r!=="land"||health.counts.land<=ROLE_TARGETS.land[1]) need[r]=need[r]||2; });
   const surplus={}; health.notes.forEach(x=>{ if(x.extra) surplus[x.role]=x.extra; });
   const b=deckBracket(loc), target=o.bracket||b.level, rules=BRACKETS[target]||BRACKETS[3];
   const gcRoom=rules.gc===Infinity?99:Math.max(0,rules.gc-b.gc.length);
@@ -1757,8 +1759,9 @@ function upgradeCandidates(loc,edh){
   const cuts=deckEntries(loc).filter(v=>!cmds.has(key(v.n))&&!locked.has(key(v.n))&&!BASIC_NAMES.test(v.n)).map(v=>{
     const e=em.get(key(v.n)), r=[...cardRoles(v.n)];
     if(r.includes("land")&&health.counts.land<=(ROLE_TARGETS.land[0])) return null;
+    if(r.includes("land")&&need.land&&!cutFirst.has(key(v.n))) return null;
     const inc=e&&e.inc!=null?e.inc:0, syn=e?e.syn:0;
-    let score=inc+Math.max(0,syn)*0.6; if(r.some(x=>surplus[x])) score-=8; if(r.some(x=>need[x])) score+=12; if(isGC(v.n)&&b.gc.length>(rules.gc===Infinity?99:rules.gc)) score-=30;
+    let score=inc+Math.max(0,syn)*0.6; if(r.some(x=>surplus[x])) score-=8; if(r.some(x=>need[x])) score+=12; if(isGC(v.n)&&b.gc.length>(rules.gc===Infinity?99:rules.gc)) score-=30; if(cutFirst.has(key(v.n))) score-=40;
     return {n:v.n,inc:e?e.inc:null,syn:e?e.syn:null,roles:r,score,onEdh:!!e};
   }).filter(Boolean).sort((a,b)=>a.score-b.score).slice(0,30);
   // adds: EDHREC cards this deck doesn't run, checked against colors, legality, budget, bracket and ownership
@@ -1781,14 +1784,15 @@ function upgradeCandidates(loc,edh){
 const shortText = n => { const d=CARDDB[key(n)]; return d&&d.text?String(d.text).replace(/\s+/g," ").slice(0,170):""; };
 const statTxt = c => [c.inc!=null?`in ${c.inc}% of decks`:"not on EDHREC's list",c.syn!=null&&c.syn!==0?`synergy ${c.syn>0?"+":""}${c.syn}%`:""].filter(Boolean).join(", ");
 const DATA_NOTE = (edh,loc) => { if(!edh) return "No EDHREC data for this commander yet"+(SERVER?" (make a data snapshot in Backup & sync, or check the commander is set)":LIVE?"":" (import a backup from your Unraid server to get it)")+"."; const s=SNAP&&SNAP.edh&&SNAP.edh[deckSlug(loc)]; return `EDHREC data ${s?"from the snapshot, "+ago(s.at||SNAP.at):"looked up live"}${edh.numDecks?` · ${Number(edh.numDecks).toLocaleString()} decks`:""}.`; };
-async function suggestDeck(loc){
+async function suggestDeck(loc,opts){
+  opts=opts||{};
   if(needClaude()) return;
   DECKBUSY[loc]="sugg"; delete DECKERR[loc]; renderDecks();
   try{
     await loadDeckData(loc);
     const edh=await edhFor(loc);
     if(LIVE&&edh) await liveTry(()=>scryNames(edh.pool.slice(0,250).map(p=>p.n),null,true));
-    const C=upgradeCandidates(loc,edh), o=upOpts(loc), b=deckBracket(loc), rules=BRACKETS[C.target]||BRACKETS[3];
+    const C=upgradeCandidates(loc,edh,opts), o=upOpts(loc), b=deckBracket(loc), rules=BRACKETS[C.target]||BRACKETS[3];
     const combos=SNAP&&SNAP.combos&&SNAP.combos[loc];
     const desc=(DECKMETA[loc]||{}).desc, h=C.health;
     const here=new Set(deckEntries(loc).map(v=>key(v.n)));
@@ -1798,7 +1802,7 @@ async function suggestDeck(loc){
     const prompt=`You are an expert Magic: The Gathering Commander coach. Improve this deck with specific swaps, using the checked data below. Think like a strong player: what does this commander want, and which cards pull their weight?
 COMMANDER: ${deckCmdText(loc)}
 TARGET: bracket ${C.target} (${rules.name}). ${rules.gc===Infinity?"Game Changers allowed.":`Game Changers allowed: up to ${rules.gc}; the deck has ${b.gc.length}.`}
-DECK (${deckCopies(loc)} cards):
+${(wsOf(loc).goal||{}).text?`PLAYER'S PLAN FOR THIS DECK (every swap should move the deck toward this): ${wsGoalText(loc)}\n`:""}${opts.focus?`WORKSHOP FINDINGS (from the player's real games and simulated games; aim most swaps at fixing these):\n${opts.focus}\n`:""}DECK (${deckCopies(loc)} cards):
 ${deckListText(loc)}
 DECK HEALTH (counted by the app from each card's rules text): ${healthTxt}.
 ${h.notes.length?"ISSUES: "+h.notes.map(x=>x.text).join("; ")+".\n":""}${desc&&desc.summary?`HOW IT WORKS (earlier analysis): ${desc.summary}\n`:""}${combos&&combos.almost&&combos.almost.length?`COMBOS ONE CARD AWAY (Commander Spellbook): ${combos.almost.slice(0,8).map(v=>v.cards.join(" + ")+` (missing ${v.missing.join(", ")}; ${v.makes.join(", ")})`).join("; ")}\n`:""}
@@ -1840,7 +1844,7 @@ Reply with only one JSON object:
       if(sw.length>=10) break;
     }
     const sugg={summary:String(r.summary||""),howToPlay:arr(r.howToPlay||r.tips||r.play,8),mulligan:String(r.mulligan||""),swaps:sw,styleShift:String(r.styleShift||r.style_shift||""),
-      dropped:[...new Set(dropped)].slice(0,8),data:C.edh?(SNAP&&SNAP.edh&&SNAP.edh[deckSlug(loc)]?"snapshot":"live"):"none",target:C.target};
+      dropped:[...new Set(dropped)].slice(0,8),focus:!!opts.focus,data:C.edh?(SNAP&&SNAP.edh&&SNAP.edh[deckSlug(loc)]?"snapshot":"live"):"none",target:C.target};
     if(!sugg.howToPlay.length&&!sugg.swaps.length) throw {code:"no_sugg",message:"The AI's answer didn't include suggestions. Try again."};
     setMeta(loc,{sugg,suggSig:deckSig(loc),suggAt:Date.now()});
   }catch(e){ if(!(e&&e.code==="cancelled")) DECKERR[loc]={part:"sugg",msg:errMsg(e)}; }
@@ -1922,7 +1926,7 @@ DECK NAME: ${loc}
 COMMANDER: ${deckCmdText(loc)}
 DECK (${deckCopies(loc)} cards, "count name | type cost"):
 ${deckListText(loc)}
-${m.desc&&m.desc.summary?`HOW IT WORKS (earlier analysis): ${m.desc.summary}\n`:""}
+${m.desc&&m.desc.summary?`HOW IT WORKS (earlier analysis): ${m.desc.summary}\n`:""}${(wsOf(loc).goal||{}).text?`PLAYER'S PLAN FOR THIS DECK: ${wsGoalText(loc)}\n`:""}${(()=>{ const f=wsFocus(loc).text; return f?`WORKSHOP FINDINGS (from their real and simulated games):\n${f}\n`:""; })()}
 ${pre}
 ${spare.length?`\nOTHER CARDS THE PLAYER OWNS (not in this deck): ${spare.join("; ")}\n`:""}${cand}${past?`\nEARLIER QUESTIONS ABOUT THIS DECK (earlier answers may contain mistakes; where they disagree with the checked facts above, follow the facts and don't dwell on the earlier answer):\n${past}\n`:""}
 THE PLAYER ASKS: "${q}"
@@ -2075,6 +2079,7 @@ function renderDeckDetail(){
   const applyUi = sg&&sg.swaps.some(x=>!x.done) ? `<div class="row sw-apply"><button type="button" class="btn primary" data-dact="applysw" ${todo.length?"":"disabled"}>${todo.length?`Make ${todo.length===1?"this change":"these "+todo.length+" changes"}`:"Pick changes to make"}</button><label class="small"><input type="checkbox" data-swback ${SWAPBACK.v?"checked":""}> Put cut cards back in my general collection</label></div>` : "";
   const suggHtml = busy==="sugg" ? '<div class="progress"><span class="dot"></span> Working out how to pilot it and what to change…</div>'
     : sg ? `${sstale?'<div class="warnbox small">The deck changed since these suggestions were made.</div>':""}
+      ${sg.focus?'<div class="tag info">Aimed at the Workshop findings</div>':""}
       ${sg.summary?`<p class="small" style="margin:0"><b>${esc(sg.summary)}</b></p>`:""}
       ${list("How to play it",sg.howToPlay)}
       ${sg.mulligan?`<div><span class="eyebrow">Mulligan</span><p class="small" style="margin:4px 0">${esc(sg.mulligan)}</p></div>`:""}
@@ -2091,7 +2096,8 @@ function renderDeckDetail(){
     <div class="bkline small">${bracketBadge(bk)} <span><b>Bracket ${bk.level} (${esc(bk.name)}).</b> ${bk.why.length?esc(bk.why.join("; "))+".":bk.ai?"":"No Game Changers, mass land denial, extra turns or two-card combos, so the rules allow bracket 1 or 2."}${bk.ai?` The AI write-up estimates bracket ${bk.ai}${bk.ai>bk.floor&&bk.floor>1?" (stronger than the rules alone show)":""}.`:""}${bk.combosChecked?"":LIVE?(COMBOBUSY[loc]?" Checking Commander Spellbook for combos…":""):" Combos aren't checked without live card data."}</span></div>
     ${err?`<div class="err small">${esc(err.msg)}</div>`:""}
     <div class="row">
-      <button type="button" class="btn primary" data-dact="playtest">Playtest</button>
+      <button type="button" class="btn primary" data-dact="workshop" aria-expanded="${!!WSOPEN[loc]}">${WSOPEN[loc]?"Close workshop":"Workshop deck"}</button>
+      <button type="button" class="btn" data-dact="playtest">Playtest</button>
       <button type="button" class="btn" data-dact="open">Open in deck builder</button>
       <button type="button" class="btn" data-dact="print">Print decklist (PDF)</button>
       <span class="sp" style="flex:1"></span>
@@ -2100,9 +2106,10 @@ function renderDeckDetail(){
       <button type="button" class="btn small ghost" data-dact="move">Move to general collection</button>
       <button type="button" class="btn small ghost" data-dact="delete">Delete deck</button>
     </div>
+    ${WSOPEN[loc]?wsPanel(loc):""}
     <div class="dd-panels">
       <div class="dd-panel"><div class="dd-ph"><h4>How this deck works</h4><button type="button" class="btn small ${d&&!stale?"":"primary"}" data-dact="desc" ${busy||!sample?"disabled":""}>${d?"Regenerate description":"Describe this deck"}</button></div>${descHtml}</div>
-      <div class="dd-panel"><div class="dd-ph"><h4>Play style &amp; change suggestions</h4><button type="button" class="btn small ${sg&&!sstale?"":"primary"}" data-dact="sugg" ${busy||!sample?"disabled":""}>${sg?"Refresh suggestions":"Get suggestions"}</button></div>${upgradePanel(loc)}${suggHtml}</div>
+      <div class="dd-panel" data-sugg-panel><div class="dd-ph"><h4>Play style &amp; change suggestions</h4><button type="button" class="btn small ${sg&&!sstale?"":"primary"}" data-dact="sugg" ${busy||!sample?"disabled":""}>${sg?"Refresh suggestions":"Get suggestions"}</button></div>${upgradePanel(loc)}${suggHtml}</div>
     </div>
     ${askPanel(loc)}
     ${!sample?'<div class="note">Descriptions, suggestions and questions need an AI engine; set one up under AI engine in the deck builder.</div>':""}
@@ -2124,6 +2131,419 @@ function askPanel(loc){
     ${A.busy?`<div class="ask-qa"><div class="ask-q"><span>${esc(A.q)}</span></div><div class="ask-a" data-ask-live>${A.live?askHtml(A.live):'<div class="progress"><span class="dot"></span> Reading the deck…</div>'}</div></div>`:""}
     ${hist}
   </div>`;
+}
+
+// ================= workshop deck =================
+// One place to tune a deck toward the way the player wants it to work: their goal, real games they log,
+// an AI check of every card against that goal, exact odds from simulated draws, AI-narrated 4-player games
+// against three opponents of the same bracket, a report of where it falls flat, targeted fixes and a history.
+// Stored in DECKMETA[loc].ws; the playgroup's decks (shared by every deck) in DECKMETA.__pod.
+const WS_TAGS={
+  mana_screw:{label:"Missed land drops",roles:["land","ramp"],fix:"More lands or cheap ramp so the early turns aren't lost."},
+  color_screw:{label:"Wrong colors of mana",roles:["land"],fix:"More dual lands and color fixing; fewer cards with heavy color requirements."},
+  flood:{label:"Drew too many lands",roles:["draw"],fix:"A land or two fewer, or more card draw and mana sinks to use extra lands."},
+  ran_out_of_cards:{label:"Ran out of cards",roles:["draw"],fix:"More repeatable card draw that fits the plan."},
+  too_slow:{label:"Too slow for the table",roles:["ramp"],fix:"Cheaper ramp and a lower curve so the plan comes online sooner."},
+  clunky_hand:{label:"Hand too expensive to cast",roles:["ramp"],fix:"Swap a few of the most expensive cards for cheaper ones that do the same job."},
+  no_interaction:{label:"No answers to threats",roles:["removal"],fix:"More cheap, flexible removal (instant speed if possible)."},
+  wiped:{label:"Lost the board to a wipe",roles:["protection","draw"],fix:"Protection, recursion or card draw to rebuild; don't overextend into open mana."},
+  commander_removed:{label:"Commander kept getting removed",roles:["protection"],fix:"Protection for the commander, or more ways to win without it."},
+  no_protection:{label:"Key pieces got answered",roles:["protection"],fix:"Protection spells or redundancy for the key pieces."},
+  cant_close:{label:"Couldn't finish the game",roles:[],fix:"A clearer finisher or two that fits the plan."},
+  outpaced:{label:"Someone else won first",roles:["removal"],fix:"More interaction to stop a faster opponent, or a faster plan."},
+  archenemy:{label:"Became everyone's target",roles:["protection"],fix:"Grow quieter (fewer early threats on display), use politics, or add defenses."},
+  off_plan:{label:"Drew cards that don't do the plan",roles:[],fix:"Cut cards that don't serve the plan for ones that do."},
+};
+const WS_TAG_KEYS=Object.keys(WS_TAGS);
+// Built-in opponents: common Commander archetypes with a well-known commander each, so the AI can play them realistically.
+const WS_ARCH=[
+  {id:"tokens",name:"Go-wide tokens",cmd:"Jetmir, Nexus of Revels",plan:"Floods the board with tokens, then anthems and attacks wide. Folds to board wipes."},
+  {id:"aristocrats",name:"Aristocrats",cmd:"Teysa Karlov",plan:"Sacrifices creatures for value and drains everyone with death triggers."},
+  {id:"stompy",name:"Ramp & big creatures",cmd:"Ghalta, Primal Hunger",plan:"Ramps hard early, then slams huge trampling creatures."},
+  {id:"voltron",name:"Voltron",cmd:"Uril, the Miststalker",plan:"Suits up the commander with auras and equipment for commander damage."},
+  {id:"control",name:"Spellslinger control",cmd:"Talrand, Sky Summoner",plan:"Counters and removal, draws lots of cards, wins late with spell-made drakes."},
+  {id:"reanimator",name:"Graveyard value",cmd:"Meren of Clan Nel Toth",plan:"Fills the graveyard, recurs creatures every turn, grinds out value."},
+  {id:"midrange",name:"Midrange value",cmd:"Korvold, Fae-Cursed King",plan:"Efficient threats and removal, sacrifices for card advantage, wins with a big commander."},
+  {id:"combo",name:"Combo",cmd:"Kinnan, Bonder Prodigy",plan:"Ramps, tutors for an infinite-mana combo and wins on the spot."},
+  {id:"stax",name:"Stax",cmd:"Grand Arbiter Augustin IV",plan:"Taxes and locks the table with stax pieces, then wins slowly behind them."},
+  {id:"turbo",name:"cEDH turbo",cmd:"Najeela, the Blade-Blossom",plan:"Fast mana, free interaction and tutors; wins with infinite combats as early as turn 3."},
+];
+const WS_DEFAULT_OPPS={1:["tokens","stompy","voltron"],2:["tokens","stompy","aristocrats"],3:["aristocrats","control","midrange"],4:["combo","stax","midrange"],5:["turbo","stax","combo"]};
+const WS_BRACKET_TABLE={
+  1:"Bracket 1 (Exhibition): themed, casual decks; little interaction; games go long (turn 12+).",
+  2:"Bracket 2 (Core): precon level; 3-6 removal pieces and maybe one wipe each; no tutors to speak of; games end around turns 10-12.",
+  3:"Bracket 3 (Upgraded): tuned decks with 8-10 interaction pieces, 2-3 wipes, a few tutors, up to 3 Game Changers and maybe a late two-card combo; games end around turns 8-10.",
+  4:"Bracket 4 (Optimized): fast mana, efficient removal and counters, tutors and combos; games often end turns 5-8.",
+  5:"Bracket 5 (cEDH): free counterspells, fast mana and compact combos; games often end turns 2-5.",
+};
+const WSOPEN={}, WSBUSY={}, WSPROG={}, WSERR={}, WSCTL={}, WSD={}, WSHAND={};
+const wsOf = loc => (DECKMETA[loc]||{}).ws||{};
+function setWs(loc,patch){ setMeta(loc,{ws:Object.assign({},wsOf(loc),patch)}); }
+const wsPod = () => ((DECKMETA.__pod||{}).decks)||[];
+const wsDraft = loc => (WSD[loc]=WSD[loc]||{j:{tags:new Set()},pod:{}});
+function wsTable(loc){ const g=wsOf(loc).goal||{}; return Number(g.bracket)||deckBracket(loc).level; }
+// Match names the AI gives back to cards really in the deck (front faces too).
+function wsDeckNamer(loc){
+  const m=new Map(); deckEntries(loc).forEach(v=>{ m.set(key(v.n),v.n); m.set(key(v.n).split(" // ")[0],v.n); });
+  return n => m.get(key(n))||m.get(key(n).split(" // ")[0])||null;
+}
+const wsNames = (loc,a,max) => { const f=wsDeckNamer(loc), out=[]; (Array.isArray(a)?a:[]).forEach(x=>{ const n=f(typeof x==="object"&&x?(x.n||x.name||x.card||""):x); if(n&&!out.includes(n)) out.push(n); }); return out.slice(0,max||40); };
+
+// ---- 1. the goal ----
+function wsGoalText(loc){
+  const g=wsOf(loc).goal||{};
+  if(!g.text) return "The player hasn't described a plan; assume the commander's most typical plan.";
+  return `"${g.text}"${g.winTurn?` They want it to be able to win around turn ${g.winTurn}.`:""}`;
+}
+
+// ---- 3. plan check (AI) ----
+async function wsPlanCheck(loc){
+  if(needClaude()||WSBUSY[loc]) return;
+  WSBUSY[loc]="plan"; delete WSERR[loc]; renderDecks();
+  try{
+    await loadDeckData(loc);
+    const r=firstObj(await sample.json(`You are an expert Magic: The Gathering Commander coach. The player has described how they want this deck to work. Judge how well the list serves THAT plan (not generic power), card by card.
+PLAYER'S PLAN: ${wsGoalText(loc)}
+TABLE: ${WS_BRACKET_TABLE[wsTable(loc)]}
+COMMANDER: ${deckCmdText(loc)}
+DECK (${deckCopies(loc)} cards):
+${deckListText(loc)}
+
+Use only cards that are in the list above, spelled exactly as listed. Reply with only one JSON object:
+{"fit":<0-10, how well the list does the plan>,"verdict":"2-3 sentences, plain words","core":["cards that make the plan happen: engines and enablers"],"wincons":["cards that actually end the game in this plan"],"offPlan":[{"n":"card","why":"max 12 words"}],"missing":["2-5 specific things the plan needs that the deck lacks"],"tension":["0-3 cards or choices that work against the plan or each other"],"pilot":["3-5 short tips for playing toward this plan"]}
+List 6-12 offPlan cards if that many don't help; lands only if they actively hurt.`,{modelTier:"default"}));
+    const f=wsDeckNamer(loc);
+    const plan={fit:Math.max(0,Math.min(10,Math.round(Number(r.fit)||0))),verdict:String(r.verdict||""),core:wsNames(loc,r.core,30),wincons:wsNames(loc,r.wincons,15),
+      offPlan:(Array.isArray(r.offPlan)?r.offPlan:[]).map(x=>({n:f(typeof x==="object"&&x?x.n||x.name||"":x),why:String(x&&x.why||"")})).filter(x=>x.n).slice(0,14),
+      missing:arr(r.missing,6),tension:arr(r.tension,4),pilot:arr(r.pilot,6),sig:deckSig(loc),goal:(wsOf(loc).goal||{}).text||"",at:Date.now()};
+    if(!plan.verdict&&!plan.core.length) throw {code:"no_plan",message:"The AI's answer didn't include a plan check. Try again."};
+    setWs(loc,{plan});
+  }catch(e){ if(!(e&&e.code==="cancelled")) WSERR[loc]=errMsg(e); }
+  delete WSBUSY[loc]; renderDecks();
+}
+
+// ---- 4. odds from simulated draws (exact, no AI) ----
+function wsSimDeck(loc){
+  const p=wsOf(loc).plan, cmds=new Set(deckCommanders(loc).map(key));
+  const core=new Set(((p&&p.core)||[]).map(key)), win=new Set(((p&&p.wincons)||[]).map(key));
+  const out=[];
+  deckEntries(loc).forEach(v=>{ if(cmds.has(key(v.n))) return; const d=CARDDB[key(v.n)], r=cardRoles(v.n), land=r.has("land");
+    const cat=land?"land":r.has("ramp")?"ramp":r.has("draw")?"draw":(r.has("removal")||r.has("wipe"))?"removal":"other";
+    for(let i=0;i<v.q;i++) out.push({n:v.n,land,cat,mv:land?0:(d?Number(d.mv)||0:3),core:core.has(key(v.n)),win:win.has(key(v.n)),known:!!d||land}); });
+  return out;
+}
+function wsCmdMv(loc){ const c=deckCommanders(loc)[0]; const d=c&&CARDDB[key(c)]; return d?Number(d.mv)||0:4; }
+function wsOdds(loc,N){
+  const deck=wsSimDeck(loc); if(deck.length<60) return null;
+  N=N||3000; const cmv=wsCmdMv(loc), g=wsOf(loc).goal||{}, wt=Number(g.winTurn)||8, plan=!!wsOf(loc).plan;
+  let keep7=0, lands4=0, onCurve=0, coreBy3=0, coreBy5=0, winBy=0, drawBy5=0, remBy4=0, play2=0, mana6=0; const stuck=new Map();
+  for(let t=0;t<N;t++){
+    let lib=shuffled(deck), hand=lib.slice(0,7), mull=0; lib=lib.slice(7);
+    while(!keepable(hand)&&mull<2){ mull++; lib=shuffled(deck); hand=lib.slice(0,7); lib=lib.slice(7); }
+    if(!mull) keep7++;
+    let bottom=Math.max(0,mull-1); while(bottom-->0){ let i=-1; hand.forEach((x,j)=>{ if(!x.land&&(i<0||x.mv>hand[i].mv)) i=j; }); lib.push(hand.splice(i<0?0:i,1)[0]); }
+    const seen=hand.slice(); let lands=0, rocks=0, firstCore=0, firstWin=0, firstDraw=0, firstRem=0, castT2=false;
+    const mark=(c,turn)=>{ if(c.core&&!firstCore) firstCore=turn; if(c.win&&!firstWin) firstWin=turn; if(c.cat==="draw"&&!firstDraw) firstDraw=turn; if(c.cat==="removal"&&!firstRem) firstRem=turn; };
+    hand.forEach(c=>mark(c,1));
+    for(let turn=1;turn<=Math.max(10,wt);turn++){
+      if(turn>1){ const c=lib.shift(); if(c){ hand.push(c); seen.push(c); mark(c,turn); } }
+      const li=hand.findIndex(x=>x.land); if(li>=0){ hand.splice(li,1); lands++; }
+      let mana=lands+rocks;
+      hand.sort((a,b)=>a.mv-b.mv);
+      for(let i=0;i<hand.length;i++){ const x=hand[i]; if(x.cat==="ramp"&&x.mv<=mana){ mana-=x.mv; rocks++; hand.splice(i,1); i--; } }
+      if(turn===2&&hand.some(x=>!x.land&&x.mv<=lands+rocks)) castT2=true;
+      if(turn===2&&rocks>0) castT2=true;
+      if(turn===cmv&&lands+rocks>=cmv) onCurve++;
+      if(turn===4&&lands>=4) lands4++;
+      if(turn===6){ mana6+=lands+rocks; hand.forEach(x=>{ if(!x.land&&x.mv>lands+rocks+1) stuck.set(x.n,(stuck.get(x.n)||0)+1); }); }
+    }
+    if(castT2) play2++;
+    if(firstCore&&firstCore<=3) coreBy3++; if(firstCore&&firstCore<=5) coreBy5++;
+    if(firstWin&&firstWin<=wt) winBy++; if(firstDraw&&firstDraw<=5) drawBy5++; if(firstRem&&firstRem<=4) remBy4++;
+  }
+  const copies=n=>deck.filter(x=>x.n===n).length||1;
+  const clunky=[...stuck.entries()].map(([n,c])=>({n,p:c/N/copies(n)})).filter(x=>x.p>0.03).sort((a,b)=>b.p-a.p).slice(0,6);
+  return {N,cmv,wt,plan,size:deck.length,unknown:deck.filter(x=>!x.known).length,keep7:keep7/N,lands4:lands4/N,onCurve:onCurve/N,coreBy3:coreBy3/N,coreBy5:coreBy5/N,winBy:winBy/N,drawBy5:drawBy5/N,remBy4:remBy4/N,play2:play2/N,mana6:mana6/N,clunky,
+    counts:{core:deck.filter(x=>x.core).length,win:deck.filter(x=>x.win).length}};
+}
+const WSODDS={};
+function wsOddsCached(loc){ const k=deckSig(loc)+"|"+JSON.stringify(wsOf(loc).plan&&wsOf(loc).plan.sig||"")+"|"+((wsOf(loc).goal||{}).winTurn||"")+"|"+Object.keys(CARDDB).length; if(WSODDS[loc]&&WSODDS[loc].k===k) return WSODDS[loc].o; const o=wsOdds(loc); WSODDS[loc]={k,o}; return o; }
+function wsDrawHand(loc){
+  const deck=wsSimDeck(loc); if(deck.length<60) return;
+  const lib=shuffled(deck); WSHAND[loc]={hand:lib.slice(0,7),next:lib.slice(7,10)};
+}
+function wsHandVerdict(loc,h){
+  const L=h.filter(x=>x.land).length, plan=!!wsOf(loc).plan, core=h.some(x=>x.core), ramp=h.some(x=>x.cat==="ramp"), cheap=h.filter(x=>!x.land&&x.mv<=2).length;
+  if(L<2) return {keep:false,why:"Too few lands."}; if(L>5) return {keep:false,why:"Too many lands."};
+  if(L===2&&!ramp&&cheap<2) return {keep:false,why:"Two lands, no ramp and nothing cheap: risky."};
+  if(plan&&!core&&L>=2) return {keep:true,why:`Keepable on mana, but no piece of your plan yet${ramp?"; the ramp helps you dig":""}.`};
+  return {keep:true,why:`Keep: ${L} lands${ramp?", ramp":""}${core?", and a piece of your plan":""}.`};
+}
+
+// ---- 5. opponents ----
+function wsOppOptions(loc,sel){
+  const pod=wsPod(), mine=decksList().filter(d=>d.name!==loc);
+  const pre=(PRE&&PRE.d||[]).map((d,i)=>({i,y:d[2]})).sort((a,b)=>(b.y||0)-(a.y||0));
+  const o=(v,t)=>`<option value="${esc(v)}" ${v===sel?"selected":""}>${esc(t)}</option>`;
+  return `<optgroup label="Built-in archetypes">${WS_ARCH.map(a=>o("a:"+a.id,`${a.name} (${a.cmd})`)).join("")}</optgroup>`
+    +(pod.length?`<optgroup label="Your playgroup">${pod.map(p=>o("p:"+p.id,p.name+(p.cmd?" ("+p.cmd+")":""))).join("")}</optgroup>`:"")
+    +(mine.length?`<optgroup label="Your other decks">${mine.map(d=>o("d:"+d.name,d.name)).join("")}</optgroup>`:"")
+    +(pre.length?`<optgroup label="Precons">${pre.map(x=>o("c:"+preconId(x.i),preconLabel(x.i))).join("")}</optgroup>`:"");
+}
+function wsOpps(loc){
+  const ws=wsOf(loc), b=wsTable(loc), def=(WS_DEFAULT_OPPS[b]||WS_DEFAULT_OPPS[3]).map(x=>"a:"+x);
+  const cur=Array.isArray(ws.opps)&&ws.opps.length===3?ws.opps:def;
+  return cur.map((v,i)=>wsOppInfo(v)?v:def[i]);
+}
+function wsOppInfo(v){
+  if(!v) return null; const t=v.slice(0,2), id=v.slice(2);
+  const listNames = names => [...new Set(names.filter(n=>!BASIC_NAMES.test(n)))];
+  if(t==="a:"){ const a=WS_ARCH.find(x=>x.id===id); return a?{name:a.name,cmd:a.cmd,plan:a.plan,cards:[],src:"built-in"}:null; }
+  if(t==="p:"){ const p=wsPod().find(x=>x.id===id); return p?{name:p.name,cmd:p.cmd||"",plan:p.plan||"",cards:p.cards||[],src:"playgroup",bracket:p.bracket||0}:null; }
+  if(t==="d:"){ if(!decksList().some(d=>d.name===id)) return null; const m=DECKMETA[id]||{}, cm=deckCommanders(id); return {name:id,cmd:cm.join(" + "),plan:(m.desc&&m.desc.summary)||((m.ws||{}).goal||{}).text||"",cards:listNames(deckEntries(id).map(x=>x.n).filter(n=>!cm.includes(n))),src:"your deck"}; }
+  if(t==="c:"){ const i=(PRE&&PRE.d||[]).findIndex((_,j)=>preconId(j)===id); if(i<0) return null; const d=PRE.d[i]; const cm=d[3].map(ci=>PRE.n[ci]); return {name:preconLabel(i),cmd:cm.join(" + "),plan:"",cards:listNames([...preconCounts(i).values()].map(x=>x.n).filter(n=>!cm.includes(n))),src:"precon"}; }
+  return null;
+}
+function wsOppText(o,seat){ return `Seat ${seat}: ${o.name} — commander ${o.cmd||"(pick a fitting one)"}${o.plan?". Plan: "+o.plan:""}${o.cards.length?`. Cards in this deck (play from these): ${o.cards.slice(0,70).join("; ")}`:""}`; }
+function wsAddPod(loc){
+  const P=wsDraft(loc).pod, name=String(P.name||"").trim().slice(0,60); if(!name){ toast("Give the playgroup deck a name first."); return; }
+  const rows=parseList(P.list||""); const cards=[...new Set(rows.map(r=>r.n))].slice(0,110);
+  let cmd=String(P.cmd||"").trim().slice(0,120); const cmdRow=rows.find(r=>/^commanders?$/.test(r.sec)); if(!cmd&&cmdRow) cmd=cmdRow.n;
+  const pod=wsPod().concat([{id:Date.now().toString(36),name,cmd,plan:String(P.plan||"").trim().slice(0,400),cards:cards.filter(n=>key(n)!==key(cmd)),bracket:Number(P.bracket)||0,at:Date.now()}]);
+  DECKMETA.__pod={decks:pod}; persistMeta(); WSD[loc].pod={}; renderDecks(); toast(`Added “${name}” to your playgroup${cards.length?` with ${cards.length} cards`:""}.`);
+}
+function wsDelPod(id){ DECKMETA.__pod={decks:wsPod().filter(p=>p.id!==id)}; persistMeta(); renderDecks(); }
+
+// ---- 5. simulated games (AI) ----
+function wsDeal(loc){
+  const deck=wsSimDeck(loc);
+  let lib=shuffled(deck), hand=lib.slice(0,7), mull=0; lib=lib.slice(7);
+  while(!keepable(hand)&&mull<2){ mull++; lib=shuffled(deck); hand=lib.slice(0,7); lib=lib.slice(7); }
+  const bottomed=[]; let bottom=Math.max(0,mull-1); while(bottom-->0){ let i=-1; hand.forEach((x,j)=>{ if(!x.land&&(i<0||x.mv>hand[i].mv)) i=j; }); const c=hand.splice(i<0?0:i,1)[0]; bottomed.push(c.n); lib.push(c); }
+  return {hand:hand.map(x=>x.n),lib:lib.slice(0,45).map(x=>x.n),mull,bottomed,seat:1+Math.floor(Math.random()*4)};
+}
+async function wsPlayGame(loc,deal,opps,gi,signal){
+  const b=wsTable(loc), g=wsOf(loc).goal||{}, p=wsOf(loc).plan;
+  const seats=[1,2,3,4].filter(s=>s!==deal.seat);
+  const prompt=`You are simulating one 4-player Commander game, turn by turn, to stress-test the player's deck. Be a fair, realistic judge, not an optimist: the point is to find where this deck falls flat.
+THE PLAYER'S DECK: commander ${deckCmdText(loc)}
+PLAYER'S PLAN: ${wsGoalText(loc)}
+${p&&p.core.length?`KEY PIECES OF THE PLAN: ${p.core.join("; ")}. FINISHERS: ${p.wincons.join("; ")||"none named"}.\n`:""}DECKLIST (with rules text):
+${deckListText(loc)}
+
+THE PLAYER'S CARDS, shuffled by the app (game ${gi}). This order is fixed; do not change it or invent other draws.
+The player sits in seat ${deal.seat} of 4 (seat 1 goes first and skips its first draw).
+Opening hand${deal.mull?` after ${deal.mull} mulligan${deal.mull>1?"s":""}${deal.bottomed.length?` (put on the bottom: ${deal.bottomed.join(", ")})`:""}`:""}: ${deal.hand.join("; ")}
+Library from the top, in order: ${deal.lib.map((n,i)=>(i+1)+". "+n).join("; ")}
+Every draw, including extra draws from card effects, takes the next card from that list in order. A tutor or search may take any card still in the library. The commander starts in the command zone.
+
+OPPONENTS (${WS_BRACKET_TABLE[b]}):
+${opps.map((o,i)=>wsOppText(o,seats[i])).join("\n")}
+
+HOW TO SIMULATE
+- Play the player's deck the way their plan describes, making sensible plays. Respect the rules: one land per turn, real mana costs, summoning sickness, the commander tax.
+- Opponents play their decks well for this bracket: they develop, attack whoever is the biggest threat, remove real threats, wipe the board when behind, and win if nobody stops them. Don't single out the player unfairly or ignore them unfairly.
+- Opponents' draws are up to you but must be typical for their decks and this bracket.
+- Stop when someone wins, or after round ${g.winTurn&&Number(g.winTurn)>10?Number(g.winTurn)+2:12} (then the result is "timeout" and place reflects who was ahead).
+- Keep each round short: what the player did, then the most important things the opponents did.
+Reply with only one JSON object:
+{"turns":[{"t":1,"me":"max 25 words","opps":"max 30 words"}],"result":"win|loss|timeout","place":<1-4>,"endTurn":<round number>,"winner":"who won and how, max 15 words","fellShort":[{"tag":"${WS_TAG_KEYS.join("|")}","turn":<round>,"what":"max 20 words, naming cards"}],"keyMoment":"one sentence","lesson":"one sentence: the change to the deck most likely to have changed this result","mvp":["up to 3 cards from the player's deck that did the most"],"dead":["cards from the player's deck that sat in hand or did nothing useful"]}`;
+  const r=firstObj(await sample.json(prompt,{modelTier:"default",signal,cache:false}));
+  let res=String(r.result||"").toLowerCase(); let place=Math.max(1,Math.min(4,Math.round(Number(r.place)||(res==="win"?1:3))));
+  if(!["win","loss","timeout"].includes(res)) res=place===1?"win":"loss";
+  if(res==="win") place=1; else if(place===1) place=res==="timeout"?1:2;
+  const game={result:res,place,endTurn:Math.max(1,Math.min(20,Math.round(Number(r.endTurn)||0)))||null,
+    winner:String(r.winner||"").slice(0,160),keyMoment:String(r.keyMoment||"").slice(0,300),lesson:String(r.lesson||"").slice(0,300),
+    fellShort:(Array.isArray(r.fellShort)?r.fellShort:[]).map(x=>({tag:String(x&&x.tag||"").toLowerCase().replace(/[^a-z_]/g,""),turn:Math.round(Number(x&&x.turn)||0)||null,what:String(x&&x.what||"").slice(0,200)})).filter(x=>WS_TAGS[x.tag]).slice(0,5),
+    mvp:wsNames(loc,r.mvp,3),dead:wsNames(loc,r.dead,8),
+    turns:(Array.isArray(r.turns)?r.turns:[]).slice(0,16).map(x=>({t:Math.round(Number(x&&x.t)||0)||null,me:String(x&&(x.me||x.player)||"").slice(0,220),opps:String(x&&(x.opps||x.opponents)||"").slice(0,260)})),
+    seat:deal.seat,mull:deal.mull,hand:deal.hand,opps:opps.map(o=>o.name)};
+  if(!game.turns.length&&!game.fellShort.length&&!game.keyMoment) throw {code:"no_game",message:"The AI's answer didn't include the game. Try again."};
+  return game;
+}
+async function wsRun(loc,n){
+  if(needClaude()||WSBUSY[loc]) return;
+  if(deckCopies(loc)<60){ WSERR[loc]="Add at least 60 cards to the deck before playtesting."; renderDecks(); return; }
+  WSBUSY[loc]="sim"; delete WSERR[loc]; const ctl=WSCTL[loc]=new AbortController(); const games=[];
+  try{
+    await loadDeckData(loc);
+    const opps=wsOpps(loc).map(wsOppInfo);
+    for(let i=1;i<=n;i++){
+      WSPROG[loc]=`Playing game ${i} of ${n} against ${opps.map(o=>o.name).join(", ")}…`; renderDecks();
+      try{ games.push(await wsPlayGame(loc,wsDeal(loc),opps,i,ctl.signal)); }
+      catch(e){ if(e&&e.code==="cancelled") break; if(!games.length&&i===n) throw e; WSERR[loc]=`Game ${i} didn't finish: ${errMsg(e)}`; }
+    }
+    if(games.length){
+      const ws=wsOf(loc), p=ws.plan;
+      const run={at:Date.now(),sig:deckSig(loc),bracket:wsTable(loc),games,opps:opps.map(o=>o.name),fit:p&&p.sig===deckSig(loc)?p.fit:null};
+      // keep the turn-by-turn logs for the newest run only, so the saved data stays small
+      const older=(ws.runs||[]).slice(0,7).map(r=>Object.assign({},r,{games:(r.games||[]).map(g=>Object.assign({},g,{turns:undefined}))}));
+      setWs(loc,{runs:[run].concat(older)});
+    }
+  }catch(e){ if(!(e&&e.code==="cancelled")) WSERR[loc]=errMsg(e); }
+  delete WSBUSY[loc]; delete WSPROG[loc]; delete WSCTL[loc]; renderDecks();
+}
+
+// ---- 6. where it falls flat ----
+function wsReport(loc){
+  const ws=wsOf(loc), run=(ws.runs||[])[0], real=ws.games||[];
+  const tags={}; const add=(t,w,src)=>{ const x=tags[t]=tags[t]||{tag:t,sim:0,real:0,score:0,examples:[]}; x[src]++; x.score+=w; };
+  if(run) run.games.forEach(g=>{ const seen=new Set(); g.fellShort.forEach(f=>{ if(seen.has(f.tag)) return; seen.add(f.tag); add(f.tag,1,"sim"); if(f.what&&!tags[f.tag].examples.includes(f.what)) tags[f.tag].examples.push(f.what); }); });
+  real.forEach(g=>(g.tags||[]).forEach(t=>{ if(WS_TAGS[t]) add(t,2,"real"); }));
+  const ranked=Object.values(tags).sort((a,b)=>b.score-a.score);
+  const count=list=>{ const m=new Map(); list.forEach(n=>m.set(n,(m.get(n)||0)+1)); return [...m.entries()].sort((a,b)=>b[1]-a[1]); };
+  const dead=run?count(run.games.flatMap(g=>g.dead)).filter(([,c])=>c>=Math.min(2,run.games.length)):[];
+  const mvp=run?count(run.games.flatMap(g=>g.mvp)):[];
+  const p=ws.plan&&ws.plan.sig===deckSig(loc)?ws.plan:null;
+  return {run,real,ranked,dead,mvp,off:p?p.offPlan:[],missing:p?p.missing:[]};
+}
+function wsFocus(loc){
+  const R=wsReport(loc); const top=R.ranked.slice(0,3);
+  const lines=[];
+  top.forEach(t=>lines.push(`- ${WS_TAGS[t.tag].label}: ${t.sim?`${t.sim} of ${R.run?R.run.games.length:0} simulated games`:""}${t.sim&&t.real?", ":""}${t.real?`${t.real} of the player's real games`:""}${t.examples.length?` (e.g. ${t.examples.slice(0,2).join("; ")})`:""}. Fix: ${WS_TAGS[t.tag].fix}`));
+  if(R.dead.length) lines.push(`- Cards that did nothing in several simulated games (good cuts unless they're key to the plan): ${R.dead.map(([n,c])=>`${n} (${c}×)`).join(", ")}`);
+  if(R.off.length) lines.push(`- Cards that don't serve the player's plan: ${R.off.map(x=>x.n+(x.why?" ("+x.why+")":"")).join("; ")}`);
+  if(R.missing.length) lines.push(`- What the plan is missing: ${R.missing.join("; ")}`);
+  const roles=[...new Set(top.flatMap(t=>WS_TAGS[t.tag].roles))];
+  const cuts=[...new Set(R.dead.map(([n])=>n).concat(R.off.map(x=>x.n)))];
+  return {text:lines.join("\n"),roles,cuts};
+}
+async function wsFix(loc){
+  const f=wsFocus(loc); if(!f.text){ toast("Log a game or run a simulation first, so there's something to fix."); return; }
+  await suggestDeck(loc,{focus:f.text,needRoles:f.roles,cutFirst:f.cuts});
+  const el=$("deckDetail").querySelector("[data-sugg-panel]"); if(el&&el.scrollIntoView) el.scrollIntoView({behavior:"smooth",block:"start"});
+}
+
+// ---- the panel ----
+const wpct = v => Math.round(v*100)+"%";
+function wsPanel(loc){
+  const ws=wsOf(loc), D=wsDraft(loc), busy=WSBUSY[loc], err=WSERR[loc], g=ws.goal||{}, b=wsTable(loc), sig=deckSig(loc);
+  const goalDraft=D.goal||{text:g.text||"",winTurn:g.winTurn||"",bracket:g.bracket||""};
+  const step=(n,title,body,right)=>`<section class="ws-step"><div class="ws-sh"><span class="ws-n">${n}</span><h5>${title}</h5>${right||""}</div>${body}</section>`;
+  // 1 goal
+  const goalUi=`<textarea data-wsg="text" rows="3" maxlength="1200" placeholder="E.g. Make lots of elf tokens early, then win with a huge Lathril activation or a big overrun turn. I don't want infinite combos.">${esc(goalDraft.text)}</textarea>
+    <div class="row ws-row"><label class="f">Win by about<select data-wsg="winTurn"><option value="">No target</option>${[5,6,7,8,9,10,12].map(t=>`<option value="${t}" ${String(goalDraft.winTurn)===String(t)?"selected":""}>Turn ${t}</option>`).join("")}</select></label>
+    <label class="f">My table plays at<select data-wsg="bracket"><option value="">Bracket ${deckBracket(loc).level} (this deck's)</option>${[1,2,3,4,5].map(n=>`<option value="${n}" ${String(goalDraft.bracket)===String(n)?"selected":""}>Bracket ${n} (${esc(BRACKETS[n].name)})</option>`).join("")}</select></label>
+    <button type="button" class="btn ${g.text?"":"primary"}" data-ws="goal">Save plan</button>${g.at?`<span class="muted small">Saved ${ago(g.at)}</span>`:""}</div>`;
+  // 2 real games
+  const J=D.j; const games=ws.games||[];
+  const tagBtns=WS_TAG_KEYS.map(t=>`<button type="button" class="chipbtn ${J.tags.has(t)?"on":""}" data-wsj-tag="${t}" aria-pressed="${J.tags.has(t)}">${esc(WS_TAGS[t].label)}</button>`).join("");
+  const tally={}; games.forEach(x=>(x.tags||[]).forEach(t=>tally[t]=(tally[t]||0)+1));
+  const realUi=`<div class="small muted">Played it at the table? Log how it went; real games count double in the report.</div>
+    <div class="row ws-row"><label class="f">Finished<select data-wsj="place">${[["","Pick…"],["1","Won"],["2","2nd"],["3","3rd"],["4","4th / first out"]].map(([v,t])=>`<option value="${v}" ${String(J.place||"")===v?"selected":""}>${t}</option>`).join("")}</select></label>
+      <label class="f">Game ended on turn<input type="number" min="1" max="30" data-wsj="turn" value="${esc(J.turn||"")}" style="width:70px"></label></div>
+    <div class="small"><b>What went wrong?</b> (pick any)</div><div class="chips">${tagBtns}</div>
+    <textarea data-wsj="notes" rows="2" maxlength="600" placeholder="Anything else: what you wished you'd drawn, what beat you, what felt great…">${esc(J.notes||"")}</textarea>
+    <div class="row ws-row"><button type="button" class="btn" data-ws="logGame">Log this game</button></div>
+    ${games.length?`<div class="small"><b>${games.length} game${games.length>1?"s":""} logged:</b> ${games.filter(x=>x.place===1).length} won${Object.keys(tally).length?" · most common: "+Object.entries(tally).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([t,c])=>`${esc(WS_TAGS[t].label.toLowerCase())} ×${c}`).join(", "):""}</div>
+    <ul class="ws-games">${games.slice(0,8).map((x,i)=>`<li><span class="tag ${x.place===1?"own":""}">${x.place===1?"Won":x.place?["","","2nd","3rd","4th"][x.place]:"—"}</span>${x.turn?` <span class="muted small">turn ${x.turn}</span>`:""} ${(x.tags||[]).map(t=>`<span class="tag">${esc(WS_TAGS[t]?WS_TAGS[t].label:t)}</span>`).join(" ")}${x.notes?`<div class="small muted">${esc(x.notes)}</div>`:""}<span class="muted small"> · ${ago(x.at)}</span> <button type="button" class="linkish small" data-wsdel="${i}">Remove</button></li>`).join("")}</ul>`:""}`;
+  // 3 plan check
+  const p=ws.plan, pstale=p&&(p.sig!==sig||(g.text||"")!==(p.goal||""));
+  const planUi = busy==="plan" ? '<div class="progress"><span class="dot"></span> Checking every card against your plan…</div>'
+    : p ? `${pstale?`<div class="warnbox small">${p.sig!==sig?"The deck changed":"Your plan changed"} since this check. Run it again to update.</div>`:""}
+      <div class="ws-fit"><span class="ws-score s${p.fit>=8?"ok":p.fit>=5?"mid":"low"}"><b>${p.fit}</b>/10</span><p class="small" style="margin:0">${esc(p.verdict)}</p></div>
+      <div class="dd-cols">${p.core.length?`<div><span class="eyebrow">Key pieces (${p.core.length})</span><div class="tags">${p.core.map(n=>`<span class="tag">${esc(n)}</span>`).join(" ")}</div></div>`:""}${p.wincons.length?`<div><span class="eyebrow">Finishers (${p.wincons.length})</span><div class="tags">${p.wincons.map(n=>`<span class="tag">${esc(n)}</span>`).join(" ")}</div></div>`:""}</div>
+      ${p.offPlan.length?`<div><span class="eyebrow">Off-plan cards</span><ul class="ws-off">${p.offPlan.map(x=>`<li><b>${esc(x.n)}</b>${x.why?` <span class="muted">${esc(x.why)}</span>`:""}</li>`).join("")}</ul></div>`:""}
+      <div class="dd-cols">${p.missing.length?`<div><span class="eyebrow">What the plan is missing</span><ul>${p.missing.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}${p.tension.length?`<div><span class="eyebrow">Working against the plan</span><ul>${p.tension.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}</div>
+      ${p.pilot.length?`<div><span class="eyebrow">Playing toward the plan</span><ul>${p.pilot.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}
+      <div class="note">Checked ${ago(p.at)}.</div>`
+    : `<p class="muted small">${g.text?"The AI tags your key pieces, finishers and off-plan cards, and says what the plan is missing.":"Save your plan in step 1 first; without it the check uses the commander's usual plan."}</p>`;
+  // 4 odds
+  const o=wsOddsCached(loc);
+  const H=WSHAND[loc];
+  const stat=(v,t,good,bad)=>`<div class="ws-stat ${v>=good?"ok":v>=bad?"mid":"low"}"><b>${wpct(v)}</b><span>${t}</span></div>`;
+  const oddsUi = !o ? '<p class="muted small">Needs at least 60 cards in the deck.</p>'
+    : `<div class="ws-stats">${stat(o.keep7,"keep their first 7",0.8,0.7)}${stat(o.lands4,"hit 4 lands by turn 4",0.6,0.45)}${stat(o.play2,"have a play on turn 2",0.75,0.6)}${stat(o.onCurve,`can cast the commander on turn ${o.cmv}`,0.6,0.45)}${stat(o.remBy4,"see removal by turn 4",0.6,0.45)}${stat(o.drawBy5,"see card draw by turn 5",0.7,0.55)}
+      ${o.plan?`${stat(o.coreBy3,`see a key piece by turn 3 (${o.counts.core} in the deck)`,0.6,0.4)}${stat(o.coreBy5,"see a key piece by turn 5",0.8,0.6)}${o.counts.win?stat(o.winBy,`see a finisher by turn ${o.wt} (${o.counts.win} in the deck)`,0.6,0.4):""}`:""}</div>
+      <div class="small muted">${o.N.toLocaleString()} games drawn by the app (mulligans included, about ${o.mana6.toFixed(1)} mana on turn 6).${o.plan?"":" Run the plan check to add odds for your key pieces and finishers."}${o.unknown?` ${o.unknown} card${o.unknown>1?"s have":" has"} no details yet and count as 3-mana spells.`:""}</div>
+      ${o.clunky.length?`<div class="small"><b>Often stuck in hand on turn 6:</b> ${o.clunky.map(x=>`${esc(x.n)} <span class="muted">(${wpct(x.p)})</span>`).join(", ")}</div>`:""}
+      <div class="ws-hand">${H?`<div class="hand">${H.hand.slice().sort((a,b)=>(b.land-a.land)||(a.mv-b.mv)).map(x=>`<div class="hc ${x.land?"land":x.cat==="ramp"?"ramp":""} ${x.core?"core":""} ${x.win?"win":""}"><span>${esc(x.n)}</span><small>${x.land?"Land":(x.core?"Key piece · ":x.win?"Finisher · ":"")+"MV "+x.mv}</small></div>`).join("")}</div>${(()=>{ const v=wsHandVerdict(loc,H.hand); return `<div class="small"><b>${v.keep?"Keep?":"Mulligan?"}</b> ${esc(v.why)} <span class="muted">Next draws: ${esc(H.next.map(x=>x.n).join(", "))}</span></div>`; })()}`:""}
+      <button type="button" class="btn small" data-ws="hand">${H?"Draw another hand":"Draw a sample hand"}</button></div>`;
+  // 5 sims
+  const opps=wsOpps(loc), run=(ws.runs||[])[0];
+  const oppUi=`<div class="ws-opps">${opps.map((v,i)=>{ const info=wsOppInfo(v); return `<label class="f">Opponent ${i+1}<select data-wsopp="${i}">${wsOppOptions(loc,v)}</select><span class="small muted">${esc(info?(info.cards.length?`${info.cards.length} cards known`:"the AI plays a typical list")+(info.plan?" · "+info.plan:""):"")}</span></label>`; }).join("")}</div>
+    <details class="ws-pod"${D.podOpen?" open":""}><summary data-ws="podToggle">Your playgroup's decks (${wsPod().length})</summary>
+      <div class="small muted">Add the decks your friends actually play so the simulations face them. A name and commander is enough; paste a decklist (Moxfield, Archidekt or plain "1 Card Name" lines) to make it play their real cards.</div>
+      ${wsPod().length?`<ul class="ws-games">${wsPod().map(x=>`<li><b>${esc(x.name)}</b>${x.cmd?` · ${esc(x.cmd)}`:""} <span class="muted small">${x.cards.length?x.cards.length+" cards":"commander only"}${x.plan?" · "+esc(x.plan):""}</span> <button type="button" class="linkish small" data-wspoddel="${esc(x.id)}">Remove</button></li>`).join("")}</ul>`:""}
+      <div class="row ws-row"><label class="f">Name<input type="text" data-wsp="name" maxlength="60" value="${esc(D.pod.name||"")}" placeholder="Mike's elves"></label><label class="f">Commander<input type="text" data-wsp="cmd" maxlength="120" value="${esc(D.pod.cmd||"")}" placeholder="Lathril, Blade of the Elves"></label></div>
+      <label class="f">How it plays (optional)<input type="text" data-wsp="plan" maxlength="400" value="${esc(D.pod.plan||"")}" placeholder="Fast elf tokens, wins with Craterhoof"></label>
+      <label class="f">Decklist (optional)<textarea data-wsp="list" rows="3" placeholder="1 Llanowar Elves&#10;1 Elvish Archdruid&#10;…">${esc(D.pod.list||"")}</textarea></label>
+      <button type="button" class="btn small" data-ws="podAdd">Add to playgroup</button>
+    </details>`;
+  const gameCard=(x,i)=>`<details class="ws-game"><summary><span class="tag ${x.place===1?"own":""}">${x.place===1?"Won":x.result==="timeout"?"Unfinished":["","","2nd","3rd","4th"][x.place]||"Lost"}</span> <b>Game ${i+1}</b>${x.endTurn?` <span class="muted small">· ended turn ${x.endTurn}</span>`:""}${x.mull?` <span class="muted small">· ${x.mull} mulligan${x.mull>1?"s":""}</span>`:""} <span class="small">${esc(x.winner)}</span></summary>
+    ${x.keyMoment?`<p class="small"><b>Key moment:</b> ${esc(x.keyMoment)}</p>`:""}
+    ${x.fellShort.length?`<ul class="ws-fell">${x.fellShort.map(f=>`<li><span class="tag warn">${esc(WS_TAGS[f.tag].label)}</span>${f.turn?` <span class="muted small">turn ${f.turn}</span>`:""} ${esc(f.what)}</li>`).join("")}</ul>`:""}
+    ${x.lesson?`<p class="small"><b>Lesson:</b> ${esc(x.lesson)}</p>`:""}
+    <div class="small">${x.mvp.length?`<b>Did the most:</b> ${esc(x.mvp.join(", "))}. `:""}${x.dead.length?`<b>Did nothing:</b> ${esc(x.dead.join(", "))}.`:""}</div>
+    ${x.hand&&x.hand.length?`<div class="small muted">Opening hand: ${esc(x.hand.join(", "))} · seat ${x.seat}</div>`:""}
+    ${x.turns&&x.turns.length?`<ol class="ws-turns">${x.turns.map(t=>`<li><b>T${t.t||"?"}</b> <span>${esc(t.me)}</span>${t.opps?`<div class="muted">${esc(t.opps)}</div>`:""}</li>`).join("")}</ol>`:""}</details>`;
+  const simUi=`${oppUi}
+    <div class="row ws-row"><label class="f">Games<select data-ws-n>${[1,3,5].map(n=>`<option value="${n}" ${Number(D.n||3)===n?"selected":""}>${n}</option>`).join("")}</select></label>
+      ${busy==="sim"?`<button type="button" class="btn" data-ws="cancel">Stop</button>`:`<button type="button" class="btn primary" data-ws="sim" ${busy||!sample?"disabled":""}>Play ${Number(D.n||3)} game${Number(D.n||3)>1?"s":""}</button>`}
+      <span class="small muted">Table: ${esc(WS_BRACKET_TABLE[b].split(":")[0])}</span></div>
+    ${busy==="sim"?`<div class="progress"><span class="dot"></span> ${esc(WSPROG[loc]||"Shuffling…")} Each game takes a minute or so.</div>`:""}
+    ${run?`<div class="small"><b>Last run ${ago(run.at)}:</b> ${run.games.filter(x=>x.place===1).length} win${run.games.filter(x=>x.place===1).length===1?"":"s"} in ${run.games.length} game${run.games.length>1?"s":""} vs ${esc(run.opps.join(", "))}${run.sig!==sig?' <span class="tag">deck changed since</span>':""}</div>${run.games.map(gameCard).join("")}`:""}
+    <div class="note">Your cards are shuffled and drawn by the app, so the AI can't pick lucky draws; it narrates the plays and judges where your deck fell short. Use it to spot patterns, not as an exact rules engine.</div>`;
+  // 6 report + fix
+  const R=wsReport(loc);
+  const reportUi = !R.run&&!R.real.length ? '<p class="muted small">Log a real game or play simulated games, and the patterns show up here.</p>'
+    : `${R.ranked.length?`<ol class="ws-weak">${R.ranked.slice(0,5).map(t=>`<li><b>${esc(WS_TAGS[t.tag].label)}</b> <span class="muted small">${t.sim?`${t.sim}/${R.run.games.length} sims`:""}${t.sim&&t.real?" · ":""}${t.real?`${t.real} real game${t.real>1?"s":""}`:""}</span><div class="small">${esc(WS_TAGS[t.tag].fix)}</div>${t.examples.length?`<div class="small muted">${esc(t.examples.slice(0,2).join(" · "))}</div>`:""}</li>`).join("")}</ol>`:'<p class="small">No clear weak spots yet. Nice!</p>'}
+      <div class="dd-cols">${R.dead.length?`<div><span class="eyebrow">Did nothing in several games</span><div class="tags">${R.dead.map(([n,c])=>`<span class="tag">${esc(n)} ×${c}</span>`).join(" ")}</div></div>`:""}${R.mvp.length?`<div><span class="eyebrow">Pulled their weight</span><div class="tags">${R.mvp.slice(0,6).map(([n,c])=>`<span class="tag own">${esc(n)} ×${c}</span>`).join(" ")}</div></div>`:""}</div>
+      <div class="row ws-row"><button type="button" class="btn primary" data-ws="fix" ${DECKBUSY[loc]||!sample?"disabled":""}>${DECKBUSY[loc]==="sugg"?"Working out fixes…":"Fix these weak spots"}</button><span class="small muted">Picks swaps aimed at these problems (and your plan), checked against colors, budget and bracket. They appear under Change suggestions, ready to tick and make.</span></div>`;
+  // 7 progress
+  const runs=ws.runs||[];
+  const progUi = runs.length ? `<table class="ws-prog"><thead><tr><th>When</th><th>Record</th><th>Avg place</th><th>Plan fit</th><th>Biggest problem</th></tr></thead><tbody>${runs.map((r,i)=>{ const w=r.games.filter(x=>x.place===1).length, ap=r.games.reduce((a,x)=>a+x.place,0)/r.games.length; const t={}; r.games.forEach(x=>x.fellShort.forEach(f=>t[f.tag]=(t[f.tag]||0)+1)); const top=Object.entries(t).sort((a,b)=>b[1]-a[1])[0]; const changed=runs[i+1]&&runs[i+1].sig!==r.sig;
+      return `<tr><td>${ago(r.at)}${changed?' <span class="tag">after changes</span>':""}${r.sig===sig&&i===0?' <span class="tag info">current list</span>':""}</td><td>${w}–${r.games.length-w}</td><td>${ap.toFixed(1)}</td><td>${r.fit!=null?r.fit+"/10":"—"}</td><td>${top?esc(WS_TAGS[top[0]].label):"—"}</td></tr>`; }).join("")}</tbody></table>`
+    : '<p class="muted small">Each simulation run is kept here, so you can see whether your changes move the deck closer to the plan.</p>';
+  return `<div class="dd-panel ws" data-ws-panel>
+    <div class="dd-ph"><h4>Workshop: ${esc(loc)}</h4><button type="button" class="btn small ghost" data-dact="workshop">Close workshop</button></div>
+    <p class="small muted" style="margin:0">Tell it how the deck should work, log your real games, then test it against three opponents at your table's bracket and fix where it falls flat. Repeat until it plays the way you want.</p>
+    ${err?`<div class="err small">${esc(err)}</div>`:""}
+    ${step(1,"Your plan for this deck",goalUi)}
+    ${step(2,"Your real games",realUi)}
+    ${step(3,"Does the deck do the plan?",planUi,`<button type="button" class="btn small ${p&&!pstale?"":"primary"}" data-ws="plan" ${busy||!sample?"disabled":""}>${p?"Check again":"Check the deck"}</button>`)}
+    ${step(4,"Odds from 3,000 shuffles",oddsUi)}
+    ${step(5,"Play it against three opponents",simUi)}
+    ${step(6,"Where it falls flat",reportUi)}
+    ${step(7,"Your progress",progUi)}
+  </div>`;
+}
+function wsSaveGoal(loc){
+  const D=wsDraft(loc), cur=wsOf(loc).goal||{}, d=D.goal||{text:cur.text||"",winTurn:cur.winTurn||"",bracket:cur.bracket||""};
+  const goal={text:String(d.text||"").trim().slice(0,1200),winTurn:Number(d.winTurn)||0,bracket:Number(d.bracket)||0,at:Date.now()};
+  setWs(loc,{goal}); D.goal=null; renderDecks(); toast(goal.text?"Plan saved. Check the deck against it in step 3.":"Plan cleared.");
+}
+function wsLogGame(loc){
+  const J=wsDraft(loc).j; const place=Number(J.place)||0;
+  if(!place&&!J.tags.size&&!String(J.notes||"").trim()){ toast("Pick how it finished or what went wrong first."); return; }
+  const games=[{at:Date.now(),place,turn:Number(J.turn)||0,tags:[...J.tags],notes:String(J.notes||"").trim().slice(0,600),sig:deckSig(loc)}].concat(wsOf(loc).games||[]).slice(0,40);
+  setWs(loc,{games}); WSD[loc].j={tags:new Set()}; renderDecks(); toast("Game logged.");
+}
+function wsClick(e,loc){
+  const t=e.target.closest("[data-wsj-tag]"); if(t){ const s=wsDraft(loc).j.tags, k=t.dataset.wsjTag; s.has(k)?s.delete(k):s.add(k); renderDecks(); return true; }
+  const del=e.target.closest("[data-wsdel]"); if(del){ const games=(wsOf(loc).games||[]).slice(); games.splice(Number(del.dataset.wsdel),1); setWs(loc,{games}); renderDecks(); return true; }
+  const pd=e.target.closest("[data-wspoddel]"); if(pd){ wsDelPod(pd.dataset.wspoddel); return true; }
+  const b=e.target.closest("[data-ws]"); if(!b) return false; const a=b.dataset.ws;
+  if(a==="podToggle"){ const D=wsDraft(loc); setTimeout(()=>{ const d=$("deckDetail").querySelector(".ws-pod"); D.podOpen=!!(d&&d.open); },0); return true; }
+  e.preventDefault();
+  if(a==="goal") wsSaveGoal(loc);
+  else if(a==="logGame") wsLogGame(loc);
+  else if(a==="plan") wsPlanCheck(loc);
+  else if(a==="hand"){ wsDrawHand(loc); renderDecks(); }
+  else if(a==="sim") wsRun(loc,Number(wsDraft(loc).n||3));
+  else if(a==="cancel"){ if(WSCTL[loc]) WSCTL[loc].abort(); }
+  else if(a==="fix") wsFix(loc);
+  else if(a==="podAdd") wsAddPod(loc);
+  return true;
+}
+function wsInput(e,loc){
+  const el=e.target, D=wsDraft(loc), ds=el.dataset||{};
+  if(ds.wsg){ D.goal=D.goal||Object.assign({text:"",winTurn:"",bracket:""},wsOf(loc).goal||{}); D.goal[ds.wsg]=el.value; return true; }
+  if(ds.wsj){ D.j[ds.wsj]=el.value; return true; }
+  if(ds.wsp){ D.pod[ds.wsp]=el.value; return true; }
+  if(ds.wsN!=null){ D.n=Number(el.value)||3; if(e.type==="change") renderDecks(); return true; }
+  if(ds.wsopp!=null&&e.type==="change"){ const o=wsOpps(loc).slice(); o[Number(ds.wsopp)]=el.value; setWs(loc,{opps:o}); renderDecks(); return true; }
+  return false;
 }
 
 // ---------- spreadsheet parsing ----------
@@ -2906,7 +3326,7 @@ $("saved").addEventListener("click",async e=>{
 let PENDING_BACKUP=null;
 function backupCounts(collection,decks,builds){
   const places=new Set((collection||[]).map(x=>String(x[3]||"")).filter(Boolean));
-  return {cards:(collection||[]).reduce((a,x)=>a+(Number(x[1])||1),0), unique:new Set((collection||[]).map(x=>key(x[0]))).size, decks:places.size, write:Object.keys(decks||{}).length, builds:Object.keys(builds||{}).length};
+  return {cards:(collection||[]).reduce((a,x)=>a+(Number(x[1])||1),0), unique:new Set((collection||[]).map(x=>key(x[0]))).size, decks:places.size, write:Object.keys(decks||{}).filter(k=>k!=="__pod").length, builds:Object.keys(builds||{}).length};
 }
 const countLine = c => `${c.cards.toLocaleString()} cards (${c.unique.toLocaleString()} different) in ${c.decks} deck${c.decks===1?"":"s"} plus the general collection, ${c.builds} saved build${c.builds===1?"":"s"}`;
 // ---- data snapshot controls (Unraid only) ----
@@ -3226,6 +3646,7 @@ $("deckDetail").addEventListener("change",e=>{
   if(i===0){ cur[0]=sel.value; if(!sel.value) cur.length=0; } else { if(sel.value) cur[1]=sel.value; else cur.length=Math.min(cur.length,1); }
   setMeta(OPENDECK,{commanders:cur.filter(Boolean)}); loadDeckData(OPENDECK); toast(cur.filter(Boolean).length?`Commander set to ${cur.filter(Boolean).join(" + ")}.`:"Commander cleared.");
 });
+["input","change"].forEach(ev=>$("deckDetail").addEventListener(ev,e=>{ if(OPENDECK&&e.target&&e.target.dataset) wsInput(e,OPENDECK); }));
 $("deckDetail").addEventListener("input",e=>{ if(e.target.matches&&e.target.matches("[data-ask-in]")&&OPENDECK){ (DECKASK[OPENDECK]=DECKASK[OPENDECK]||{}).draft=e.target.value; } });
 $("deckDetail").addEventListener("keydown",e=>{ if(e.key==="Enter"&&!e.shiftKey&&e.target.matches&&e.target.matches("[data-ask-in]")&&OPENDECK){ e.preventDefault(); askDeck(OPENDECK,e.target.value); } });
 $("deckDetail").addEventListener("click",e=>{
@@ -3238,7 +3659,9 @@ $("deckDetail").addEventListener("click",e=>{
     if(ds.unlock!=null) setMeta(OPENDECK,{locked:(m.locked||[]).filter(n=>n!==ds.unlock)});
     if(ds.unnoadd!=null) setMeta(OPENDECK,{noadd:(m.noadd||[]).filter(n=>n!==ds.unnoadd)});
     renderDecks(); return; }
+  if(OPENDECK&&wsClick(e,OPENDECK)) return;
   const b=e.target.closest("[data-dact]"); if(!b||!OPENDECK) return; const loc=OPENDECK, act=b.dataset.dact;
+  if(act==="workshop"){ WSOPEN[loc]=!WSOPEN[loc]; renderDecks(); if(WSOPEN[loc]){ const p=$("deckDetail").querySelector("[data-ws-panel]"); if(p&&p.scrollIntoView) p.scrollIntoView({behavior:"smooth",block:"start"}); } return; }
   if(act==="playtest") return openDeckInBuilder(loc,true);
   if(act==="open") return openDeckInBuilder(loc,false);
   if(act==="desc") return describeDeck(loc);

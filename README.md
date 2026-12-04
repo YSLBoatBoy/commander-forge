@@ -13,6 +13,7 @@ A Magic: The Gathering **Commander deckbuilder** you host yourself. Pick a comma
 - **Playtest:** plays turns 1–6 of up to 5,000 games, scores the deck, and suggests specific swaps.
 - **Mana check:** compares your spells' colors to your mana sources.
 - **"Anything you'd like to see added?"** Ask in plain words ("more ramp", "a couple of expensive upgrades") and review the adds and cuts before applying.
+- **Workshop deck** (My collection → a deck → *Workshop deck*): describe how the deck should work, log your real games (what went wrong, from a list), have the AI check every card against your plan, get exact odds from 3,000 shuffles (keepable hands, key pieces by turn 3/5, finisher by your target turn), and play AI-narrated 4-player games against three opponents at your table's bracket. Opponents can be built-in archetypes, your other decks, any precon, or your playgroup's decks (name and commander, plus an optional pasted list). Your cards are shuffled by the app, so the AI can't pick lucky draws. A report ranks where the deck falls flat (real games count double), *Fix these weak spots* picks swaps aimed at those problems, and a history shows whether the changes are working.
 - **My collection:** upload an Excel or CSV export of your cards, add and remove cards over time, and the builder marks what you own and gives you a shopping list for the rest.
 
 ## Install on Unraid

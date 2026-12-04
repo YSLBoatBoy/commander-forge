@@ -12,7 +12,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 function loadPage({ storage = {} } = {}) {
   let src = fs.readFileSync(path.join(root, "public/js/app.js"), "utf8");
-  const hook = "globalThis.__T={get S(){return S},parseList,rowsToCards,parsePasted,collAddMany,owned,COLL,spent,exportText,deckCount,mainSize,runPlaytest,get PT(){return PT},applyPlaytest,preconsFor,preconText,get PRE(){return PRE},acMatch,parseLoose,pipCount,blockReason,fitBudget,enforceBracket,get CMDS(){return CMDS},describePlans,readPlansAnswer,setSample:(f)=>{sample=f;},loadExample,saveDeck,discardDeck,clearCollection,collSet,deleteLocation,moveLocation,decksList,ownedWhere,uniqueCards,commanderCandidates,deckCommanders,deckColors,deckSig,setMeta,describeDeck,suggestDeck,renameDeck,get DECKMETA(){return DECKMETA},ownedCandidates,checkOwned,useOwned,spinDeck,refine,cardRoles,deckHealth,upgradeCandidates,suggestDeck,set SNAPV(v){SNAP=v;},deckPdf,deckPrintGroups,copyText,collText,loadMetaRemote,set CDB(v){cdb=v;cuid=v?'u1':null;},splitChanges,applyAskChanges,applySwaps,get SWAPOFF(){return SWAPOFF},openDeckInBuilder,deckBracket,typeGroup,askDeck,preconMatches,preconDiff,deckPrecon,get PREDATA(){return PRE},rulesBracket,ownedCommanders,ownedPoolFor,colorGroup,get SPIN(){return SPIN},setLive:(v)=>{LIVE=v;},putCard:(d)=>{CARDDB[key(d.name)]=d;},get DECKERR(){return DECKERR},save,buildsAll,get DIRTY(){return DIRTY}};\n";
+  const hook = "globalThis.__T={get S(){return S},parseList,rowsToCards,parsePasted,collAddMany,owned,COLL,spent,exportText,deckCount,mainSize,runPlaytest,get PT(){return PT},applyPlaytest,preconsFor,preconText,get PRE(){return PRE},acMatch,parseLoose,pipCount,blockReason,fitBudget,enforceBracket,get CMDS(){return CMDS},describePlans,readPlansAnswer,setSample:(f)=>{sample=f;},loadExample,saveDeck,discardDeck,clearCollection,collSet,deleteLocation,moveLocation,decksList,ownedWhere,uniqueCards,commanderCandidates,deckCommanders,deckColors,deckSig,setMeta,describeDeck,suggestDeck,renameDeck,get DECKMETA(){return DECKMETA},ownedCandidates,checkOwned,useOwned,spinDeck,refine,cardRoles,deckHealth,upgradeCandidates,suggestDeck,set SNAPV(v){SNAP=v;},deckPdf,deckPrintGroups,copyText,collText,loadMetaRemote,set CDB(v){cdb=v;cuid=v?'u1':null;},splitChanges,applyAskChanges,applySwaps,get SWAPOFF(){return SWAPOFF},openDeckInBuilder,deckBracket,typeGroup,askDeck,preconMatches,preconDiff,deckPrecon,get PREDATA(){return PRE},rulesBracket,ownedCommanders,ownedPoolFor,colorGroup,get SPIN(){return SPIN},setLive:(v)=>{LIVE=v;},putCard:(d)=>{CARDDB[key(d.name)]=d;},get DECKERR(){return DECKERR},save,buildsAll,get DIRTY(){return DIRTY},setWs,wsOf,wsDraft,wsSaveGoal,wsLogGame,wsPlanCheck,wsOdds,wsDeal,wsRun,wsReport,wsFocus,wsFix,wsPanel,wsOpps,wsOppInfo,wsAddPod,get WSOPEN(){return WSOPEN},get WSERR(){return WSERR},renderDeckDetail,set OPENDECKV(v){OPENDECK=v;}};\n";
   src = src.replace("// ================= boot =================", hook + "// ================= boot =================");
   const data = {
     cmdData: fs.readFileSync(path.join(root, "public/data/commanders.json"), "utf8"),
@@ -609,4 +609,83 @@ test("upgrade engine: roles, health, data-picked candidates and checked AI picks
   assert.equal(sg.swaps.filter((x) => x.cut === "Dud Card").length, 1);
   assert.equal(sg.data, "snapshot");
   T.SNAPV = null;
+});
+
+test("workshop: plan, real games, odds, simulated pods, report and targeted fixes", async () => {
+  const { T, els } = loadPage();
+  await new Promise((r) => setImmediate(r));
+  const put = (name, type, text, extra = {}) => T.putCard({ name, type, text, mv: 2, ci: ["G"], legal: "legal", mana: "{1}{G}", usd: 1, ...extra });
+  put("Lathril, Blade of the Elves", "Legendary Creature — Elf Noble", "Menace. Whenever Lathril deals combat damage to a player, create that many 1/1 Elf Warrior tokens.", { ci: ["B", "G"], mv: 4 });
+  put("Llanowar Elves", "Creature — Elf Druid", "{T}: Add {G}.", { mv: 1 });
+  put("Elvish Archdruid", "Creature — Elf Druid", "{T}: Add {G} for each Elf you control.", { mv: 3 });
+  put("Beast Within", "Instant", "Destroy target permanent. Its controller creates a 3/3 Beast.", { mv: 3 });
+  put("Harmonize", "Sorcery", "Draw three cards.", { mv: 4 });
+  put("Craterhoof Behemoth", "Creature — Beast", "Haste. When it enters, creatures you control gain trample and get +X/+X.", { mv: 8 });
+  put("Dud Card", "Creature — Bird", "Flying", { mv: 6 });
+  put("Elvish Visionary", "Creature — Elf", "When it enters, draw a card.", { mv: 2 });
+  const fillers = Array.from({ length: 50 }, (_, i) => ({ n: "Elf Filler " + i, q: 1 }));
+  fillers.forEach((f) => put(f.n, "Creature — Elf", "Elf things.", { mv: 2 + (fillers.indexOf(f) % 3) }));
+  T.collAddMany([{ n: "Lathril, Blade of the Elves", q: 1 }, { n: "Llanowar Elves", q: 1 }, { n: "Elvish Archdruid", q: 1 }, { n: "Beast Within", q: 1 }, { n: "Harmonize", q: 1 }, { n: "Craterhoof Behemoth", q: 1 }, { n: "Dud Card", q: 1 }, { n: "Elvish Visionary", q: 1 }, { n: "Forest", q: 37 }].concat(fillers), "add", "Lathril");
+  T.setMeta("Lathril", { commanders: ["Lathril, Blade of the Elves"] });
+  T.collAddMany([{ n: "Opt", q: 1 }, { n: "Island", q: 60 }], "add", "Friend Deck");
+
+  // 1. the plan
+  const D = T.wsDraft("Lathril"); D.goal = { text: "Go wide with elves, win with Craterhoof", winTurn: "7", bracket: "3" };
+  T.wsSaveGoal("Lathril");
+  assert.equal(T.wsOf("Lathril").goal.text, "Go wide with elves, win with Craterhoof"); assert.equal(T.wsOf("Lathril").goal.winTurn, 7);
+  // default opponents follow the table's bracket
+  assert.deepEqual(plain(T.wsOpps("Lathril")), ["a:aristocrats", "a:control", "a:midrange"]);
+  assert.equal(T.wsOppInfo("d:Friend Deck").cards.join(), "Opt", "your own decks can be opponents (basics left out)");
+  const pre = T.wsOppInfo("c:" + T.PREDATA.d[0][0] + "|" + T.PREDATA.d[0][1]); assert.ok(pre && pre.cards.length > 20, "precons can be opponents");
+  D.pod = { name: "Mike's goblins", list: "Commander\n1 Krenko, Mob Boss\nDeck\n1 Goblin Matron\n1 Skirk Prospector" };
+  T.wsAddPod("Lathril");
+  const pod = T.DECKMETA.__pod.decks[0]; assert.equal(pod.cmd, "Krenko, Mob Boss", "commander read from the pasted list"); assert.deepEqual(plain(pod.cards), ["Goblin Matron", "Skirk Prospector"]);
+  assert.ok(!T.decksList().some((d) => d.name === "__pod"), "the playgroup isn't shown as a deck");
+
+  // 2. real games
+  D.j = { place: "3", turn: "9", tags: new Set(["ran_out_of_cards", "wiped"]), notes: "Got wiped turn 6" };
+  T.wsLogGame("Lathril");
+  assert.equal(T.wsOf("Lathril").games.length, 1); assert.deepEqual(plain(T.wsOf("Lathril").games[0].tags), ["ran_out_of_cards", "wiped"]);
+
+  // 3. plan check: names are matched to the deck, made-up ones dropped
+  let prompts = [];
+  const fake = () => Promise.resolve({ text: "" });
+  fake.json = async (p) => { prompts.push(p);
+    if (/Judge how well the list serves/.test(p)) return { fit: 6, verdict: "Solid elf shell, light on draw.", core: ["Elvish Archdruid", "Llanowar Elves", "Not A Card"], wincons: ["craterhoof behemoth"], offPlan: [{ n: "Dud Card", why: "not an elf" }], missing: ["More draw"], pilot: ["Go wide before the hoof"] };
+    return { turns: [{ t: 1, me: "Forest, Llanowar Elves", opps: "Teysa player plays a land" }], result: "loss", place: 3, endTurn: 9, winner: "Teysa drained out", fellShort: [{ tag: "ran_out_of_cards", turn: 6, what: "Hand empty after Harmonize" }, { tag: "made_up", turn: 2 }], keyMoment: "Wipe on 6", lesson: "More draw", mvp: ["Elvish Archdruid"], dead: ["Dud Card", "Fake"] }; };
+  T.setSample(fake);
+  await T.wsPlanCheck("Lathril");
+  const plan = T.wsOf("Lathril").plan;
+  assert.deepEqual(plain(plan.core), ["Elvish Archdruid", "Llanowar Elves"]); assert.deepEqual(plain(plan.wincons), ["Craterhoof Behemoth"]);
+  assert.match(prompts[0], /Go wide with elves/);
+
+  // 4. odds come from the app's own shuffles
+  const o = T.wsOdds("Lathril", 400);
+  assert.ok(o.keep7 > 0.5 && o.keep7 <= 1); assert.equal(o.cmv, 4); assert.ok(o.coreBy5 > 0 && o.winBy >= 0); assert.equal(o.counts.core, 2);
+  const deal = T.wsDeal("Lathril"); assert.equal(deal.hand.length + deal.bottomed.length, 7); assert.equal(deal.lib.length, 45);
+
+  // 5. simulated games: the draw order is fixed by the app and passed to the AI
+  prompts = [];
+  await T.wsRun("Lathril", 2);
+  assert.equal(prompts.length, 2); assert.match(prompts[0], /Library from the top, in order: 1\. /); assert.match(prompts[0], /Teysa Karlov/);
+  const run = T.wsOf("Lathril").runs[0];
+  assert.equal(run.games.length, 2); assert.equal(run.games[0].place, 3);
+  assert.deepEqual(plain(run.games[0].fellShort.map((f) => f.tag)), ["ran_out_of_cards"], "unknown tags dropped");
+  assert.deepEqual(plain(run.games[0].dead), ["Dud Card"]);
+
+  // 6. report merges sims and real games; fixes aim at them
+  const R = T.wsReport("Lathril");
+  assert.equal(R.ranked[0].tag, "ran_out_of_cards"); assert.equal(R.ranked[0].sim, 2); assert.equal(R.ranked[0].real, 1);
+  assert.deepEqual(plain(R.dead), [["Dud Card", 2]]);
+  const F = T.wsFocus("Lathril"); assert.ok(F.roles.includes("draw")); assert.ok(F.cuts.includes("Dud Card"));
+  prompts = [];
+  fake.json = async (p) => { prompts.push(p); return { summary: "More draw.", howToPlay: ["x"], swaps: [{ add: "Harmonize", cut: "Dud Card", why: "draw" }] }; };
+  await T.wsFix("Lathril");
+  assert.match(prompts[0], /WORKSHOP FINDINGS/); assert.match(prompts[0], /PLAYER'S PLAN FOR THIS DECK/); assert.match(prompts[0], /Ran out of cards/);
+  assert.equal(T.DECKMETA.Lathril.sugg.focus, true);
+
+  // the panel renders every step
+  T.OPENDECKV = "Lathril"; T.WSOPEN.Lathril = true; T.renderDeckDetail();
+  const html = els.deckDetail.innerHTML;
+  ["Your plan for this deck", "Your real games", "Does the deck do the plan?", "Odds from 3,000 shuffles", "Play it against three opponents", "Where it falls flat", "Your progress", "Mike&#39;s goblins"].forEach((t) => assert.ok(html.includes(t) || html.includes(t.replace("'", "&#39;")), t));
 });
