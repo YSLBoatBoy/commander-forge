@@ -2074,7 +2074,8 @@ function renderDeckDetail(){
     const cStat=x.ci?(x.ci.inc!=null?`in ${x.ci.inc}% of decks`:"not on EDHREC's list"):"";
     return `<li class="${x.done?"done":""}"><label class="sw">${box}<span><span class="p">+ ${esc(x.add||"—")}</span>${ow?` <span class="tag own">Owned${ownedWhere(ow)?" · "+esc(ownedWhere(ow)):""}</span>`:""}${dd&&dd.usd!=null?` <span class="muted small">${money(dd.usd)}</span>`:""}${x.role?` <span class="tag">${esc(x.role)}</span>`:""}${x.cut?` <span class="m">− ${esc(x.cut)}</span>${cutGone&&!x.done?' <span class="muted small">(not in the deck now)</span>':""}`:""}
       ${aStat||cStat?`<div class="small swstat">${aStat?`<span>+ ${esc(aStat)}</span>`:""}${cStat?`<span>− ${esc(cStat)}</span>`:""}</div>`:""}${x.why?`<div class="small muted">${esc(x.why)}</div>`:""}
-      <div class="swbtns">${x.add||x.cut?`<button type="button" class="linkish small" data-swcmp="${i}" aria-expanded="${SWCMP.has(loc+"|"+i)}">${SWCMP.has(loc+"|"+i)?"Hide card text":"Compare card text"}</button>`:""}${x.done?"":`${x.cut?`<button type="button" class="linkish small" data-lock="${esc(x.cut)}">Never cut ${esc(x.cut)}</button>`:""}${x.add?`<button type="button" class="linkish small" data-noadd="${esc(x.add)}">Not interested in ${esc(x.add)}</button>`:""}`}</div></span></label>${SWCMP.has(loc+"|"+i)?swCompare(x):""}</li>`; };
+      <div class="swbtns">${x.add||x.cut?`<button type="button" class="linkish small" data-swcmp="${i}" aria-expanded="${!SWCMP.has(loc+"|"+i)}">${!SWCMP.has(loc+"|"+i)?"Hide card text":"Compare card text"}</button>`:""}${x.done?"":`${x.cut?`<button type="button" class="linkish small" data-lock="${esc(x.cut)}">Never cut ${esc(x.cut)}</button>`:""}${x.add?`<button type="button" class="linkish small" data-noadd="${esc(x.add)}">Not interested in ${esc(x.add)}</button>`:""}`}</div></span></label>${!SWCMP.has(loc+"|"+i)?swCompare(x):""}</li>`; };
+  if(sg&&sg.swaps.length){ const miss=sg.swaps.flatMap((x,i)=>SWCMP.has(loc+"|"+i)?[]:[x.add,x.cut]).filter(n=>n&&!CARDDB[key(n)]&&!SWCMP_LOOK.has(key(n))); if(miss.length) setTimeout(()=>swLookup(miss),0); }
   const todo=sg?sg.swaps.map((x,i)=>i).filter(i=>!sg.swaps[i].done&&!off.has(i)):[];
   const applyUi = sg&&sg.swaps.some(x=>!x.done) ? `<div class="row sw-apply"><button type="button" class="btn primary" data-dact="applysw" ${todo.length?"":"disabled"}>${todo.length?`Make ${todo.length===1?"this change":"these "+todo.length+" changes"}`:"Pick changes to make"}</button><label class="small"><input type="checkbox" data-swback ${SWAPBACK.v?"checked":""}> Put cut cards back in my general collection</label></div>` : "";
   const suggHtml = busy==="sugg" ? '<div class="progress"><span class="dot"></span> Working out how to pilot it and what to change…</div>'
@@ -2134,7 +2135,7 @@ function askPanel(loc){
 }
 
 // ---- side-by-side card text for a suggested swap ----
-const SWCMP=new Set(), SWCMP_LOOK=new Set();
+const SWCMP=new Set(), SWCMP_LOOK=new Set();   // SWCMP: swaps whose card text the player closed (open by default)
 function swCard(n,sign,label){
   if(!n) return `<div class="swc empty"><span class="eyebrow">${label}</span><p class="muted small">Nothing ${sign==="+"?"added":"cut"}.</p></div>`;
   const d=CARDDB[key(n)];
@@ -3676,7 +3677,7 @@ $("deckDetail").addEventListener("click",e=>{
   const ex=e.target.closest("[data-ask-ex]"); if(ex&&OPENDECK){ askDeck(OPENDECK,ex.textContent); return; }
   const ap=e.target.closest("[data-askapply]"); if(ap&&OPENDECK){ applyAskChanges(OPENDECK,ap.dataset.askapply); return; }
   const cmpB=e.target.closest("[data-swcmp]");
-  if(cmpB&&OPENDECK){ e.preventDefault(); const i=Number(cmpB.dataset.swcmp), k=OPENDECK+"|"+i; if(SWCMP.has(k)) SWCMP.delete(k); else { SWCMP.add(k); const sw=((DECKMETA[OPENDECK]||{}).sugg||{}).swaps||[]; const x=sw[i]; if(x) swLookup([x.add,x.cut]); } renderDecks(); return; }
+  if(cmpB&&OPENDECK){ e.preventDefault(); const i=Number(cmpB.dataset.swcmp), k=OPENDECK+"|"+i; if(SWCMP.has(k)) SWCMP.delete(k); else SWCMP.add(k); renderDecks(); return; }
   const lk=e.target.closest("[data-lock],[data-noadd],[data-unlock],[data-unnoadd]");
   if(lk&&OPENDECK){ e.preventDefault(); const m=DECKMETA[OPENDECK]||{}, ds=lk.dataset;
     if(ds.lock!=null){ setMeta(OPENDECK,{locked:[...new Set([...(m.locked||[]),ds.lock])]}); dropSwaps(OPENDECK,x=>key(x.cut)===key(ds.lock)); toast(`${ds.lock} won't be suggested as a cut.`); }
