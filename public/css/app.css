@@ -516,3 +516,12 @@ aside{position:sticky;top:calc(12px + env(safe-area-inset-top,0px));display:grid
 .ws-prog th{font:500 .72rem var(--f-mono);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 @media (max-width:640px){ .ws-prog{display:block;overflow-x:auto} }
 .ws-opps label.f{align-content:start}
+/* ---- suggested swap: compare card text ---- */
+.swcmp{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0 4px 28px}
+.swc{border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;background:var(--bg);display:grid;gap:5px;align-content:start;min-width:0}
+.swc.add{border-top:3px solid var(--ok)} .swc.cut{border-top:3px solid var(--bad)}
+.swc-name{display:flex;justify-content:space-between;gap:8px}
+.swc-type{color:var(--muted)}
+.swc-text{font-size:.9rem;line-height:1.45;white-space:normal}
+.swc-img{width:100%;max-width:200px;border-radius:8px}
+@media (max-width:640px){ .swcmp{grid-template-columns:1fr;margin-left:0} }
