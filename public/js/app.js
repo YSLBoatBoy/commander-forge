@@ -1741,7 +1741,17 @@ const COLOR_NAME={W:"white",U:"blue",B:"black",R:"red",G:"green"};
 const BASIC_MANA={plains:["W"],island:["U"],swamp:["B"],mountain:["R"],forest:["G"],wastes:["C"]};
 
 // ---- options per deck (target bracket, price cap, ownership) ----
-function upOpts(loc){ return Object.assign({bracket:0,maxPrice:0,owned:"prefer"},(DECKMETA[loc]||{}).upOpts||{}); }
+function upOpts(loc){ return Object.assign({bracket:0,maxPrice:0,owned:"prefer",nobudget:false},(DECKMETA[loc]||{}).upOpts||{}); }
+// "No budget, stay at this bracket": any price, no pull toward owned cards, bracket pinned to today's level so upgrades can't drift it up.
+function setNoBudget(loc,on){
+  const o=upOpts(loc);
+  setMeta(loc,{upOpts:on?Object.assign(o,{nobudget:true,maxPrice:0,owned:"any",bracket:o.bracket||deckBracket(loc).level}):Object.assign(o,{nobudget:false,owned:"prefer",bracket:0})});
+  renderDecks();
+}
+function noBudgetUi(loc){
+  const o=upOpts(loc), n=o.bracket||deckBracket(loc).level;
+  return `<label class="nobudget"><input type="checkbox" data-upnb ${o.nobudget?"checked":""}> <span><b>No budget, stay at bracket ${n}</b><span class="small muted"> Upgrade with the strongest cards at any price, without pulling toward cards you own, and never push the deck past bracket ${n} (Game Changers, land denial, extra turns${n<3?", two-card combos":""}).</span></span></label>`;
+}
 
 // ---- the shortlists ----
 function upgradeCandidates(loc,edh,extra){
@@ -1754,6 +1764,8 @@ function upgradeCandidates(loc,edh,extra){
   const surplus={}; health.notes.forEach(x=>{ if(x.extra) surplus[x.role]=x.extra; });
   const b=deckBracket(loc), target=o.bracket||b.level, rules=BRACKETS[target]||BRACKETS[3];
   const gcRoom=rules.gc===Infinity?99:Math.max(0,rules.gc-b.gc.length);
+  const snapCombos=SNAP&&SNAP.combos&&SNAP.combos[loc];
+  const comboMakers=new Set(((snapCombos&&snapCombos.almost)||[]).filter(v=>v.cards&&v.cards.length===2&&v.missing&&v.missing.length===1).map(v=>key(v.missing[0])));
   const cols=new Set(deckColors(loc));
   // cuts: the least-played cards for this commander, never the commander, locked cards or lands when short
   const cuts=deckEntries(loc).filter(v=>!cmds.has(key(v.n))&&!locked.has(key(v.n))&&!BASIC_NAMES.test(v.n)).map(v=>{
@@ -1775,8 +1787,9 @@ function upgradeCandidates(loc,edh,extra){
     if(f.xturn&&rules.xturn==="none") return null;
     if(o.owned==="only"&&!ow) return null;
     if(o.maxPrice&&!ow&&d&&d.usd!=null&&d.usd>o.maxPrice) return null;
+    if(target<3&&comboMakers.has(key(p.n))) return null;   // would complete a two-card combo, which makes it bracket 3
     const r=[...cardRoles(p.n)];
-    let score=(p.inc||0)+Math.max(0,p.syn)*1.2+(inBinder?18:ow?6:0)+(o.owned==="prefer"&&ow?6:0)+(r.some(x=>need[x])?16:0);
+    let score=(p.inc||0)+Math.max(0,p.syn)*1.2+(o.owned==="any"?0:(inBinder?18:ow?6:0))+(o.owned==="prefer"&&ow?6:0)+(r.some(x=>need[x])?16:0);
     return {n:d?d.name:p.n,inc:p.inc,syn:p.syn,decks:p.decks,roles:r,usd:d?d.usd:null,gc:f.gc,owned:ow?(inBinder?"binder":"deck"):"",where:ow?ownedWhere(ow):"",score,known:!!d};
   }).filter(Boolean).sort((a,b)=>b.score-a.score).filter(c=>{ if(!c.gc) return true; if(gcLeft>0){ gcLeft--; return true; } return false; }).slice(0,60);
   return {cuts,adds,health,need,surplus,target,gcRoom,edh:!!edh};
@@ -1802,6 +1815,7 @@ async function suggestDeck(loc,opts){
     const prompt=`You are an expert Magic: The Gathering Commander coach. Improve this deck with specific swaps, using the checked data below. Think like a strong player: what does this commander want, and which cards pull their weight?
 COMMANDER: ${deckCmdText(loc)}
 TARGET: bracket ${C.target} (${rules.name}). ${rules.gc===Infinity?"Game Changers allowed.":`Game Changers allowed: up to ${rules.gc}; the deck has ${b.gc.length}.`}
+${o.nobudget?`BUDGET: none. Pick the strongest cards for this deck regardless of price or whether the player owns them, but the deck must stay at bracket ${C.target}: no swap may push it higher${C.target<3?" (no two-card infinite combos)":""}.\n`:""}
 ${(wsOf(loc).goal||{}).text?`PLAYER'S PLAN FOR THIS DECK (every swap should move the deck toward this): ${wsGoalText(loc)}\n`:""}${opts.focus?`WORKSHOP FINDINGS (from the player's real games and simulated games; aim most swaps at fixing these):\n${opts.focus}\n`:""}DECK (${deckCopies(loc)} cards):
 ${deckListText(loc)}
 DECK HEALTH (counted by the app from each card's rules text): ${healthTxt}.
@@ -1862,10 +1876,11 @@ function upgradePanel(loc){
       return (short.length?`<div class="small"><b>Short on:</b> ${esc(short.join(", "))}</div>`:"")+(many.length?`<div class="small"><b>More than most decks:</b> ${esc(many.join(", "))}</div>`:"")+(other.length?`<ul class="hnotes">${other.map(x=>`<li>${esc(x.text)}</li>`).join("")}</ul>`:"")+(!h.notes.length&&!h.unknown?'<div class="small">Role counts look healthy.</div>':""); })()}
     ${h.unknown?`<div class="note small">${h.unknown} card${h.unknown===1?" has":"s have"} no details yet, so the counts may be a little low.</div>`:""}
     ${combos&&combos.almost&&combos.almost.length?`<div class="small"><span class="eyebrow">One card from a combo</span> ${combos.almost.slice(0,4).map(v=>`<span class="tag">${esc(v.missing[0])}</span>`).join(" ")}${combos.almost.length>4?` <span class="muted">+${combos.almost.length-4} more</span>`:""}</div>`:""}
+    ${noBudgetUi(loc)}
     <div class="upopts">
       <label class="f">Aim for<select data-upo="bracket"><option value="0">Bracket ${b.level} (now)</option>${[1,2,3,4,5].filter(n=>n!==b.level).map(n=>`<option value="${n}" ${o.bracket===n?"selected":""}>Bracket ${n} (${esc(BRACKETS[n].name)})</option>`).join("")}</select></label>
-      <label class="f">Price per card<select data-upo="maxPrice">${[[0,"Any"],[1,"Up to $1"],[3,"Up to $3"],[5,"Up to $5"],[10,"Up to $10"],[25,"Up to $25"],[50,"Up to $50"]].map(([v,t])=>`<option value="${v}" ${o.maxPrice===v?"selected":""}>${t}</option>`).join("")}</select></label>
-      <label class="f">Cards I own<select data-upo="owned">${[["prefer","Prefer them"],["any","Don't mind"],["only","Only those"]].map(([v,t])=>`<option value="${v}" ${o.owned===v?"selected":""}>${t}</option>`).join("")}</select></label>
+      <label class="f">Price per card<select data-upo="maxPrice" ${o.nobudget?"disabled":""}>${[[0,"Any"],[1,"Up to $1"],[3,"Up to $3"],[5,"Up to $5"],[10,"Up to $10"],[25,"Up to $25"],[50,"Up to $50"]].map(([v,t])=>`<option value="${v}" ${o.maxPrice===v?"selected":""}>${t}</option>`).join("")}</select></label>
+      <label class="f">Cards I own<select data-upo="owned" ${o.nobudget?"disabled":""}>${[["prefer","Prefer them"],["any","Don't mind"],["only","Only those"]].map(([v,t])=>`<option value="${v}" ${o.owned===v?"selected":""}>${t}</option>`).join("")}</select></label>
     </div>
     ${(m.locked||[]).length?`<div class="small muted">Never cut: ${(m.locked||[]).map(n=>`<span class="tag">${esc(n)} <button type="button" class="linkish" data-unlock="${esc(n)}" aria-label="Allow cutting ${esc(n)}">×</button></span>`).join(" ")}</div>`:""}
     ${(m.noadd||[]).length?`<div class="small muted">Not interested: ${(m.noadd||[]).map(n=>`<span class="tag">${esc(n)} <button type="button" class="linkish" data-unnoadd="${esc(n)}" aria-label="Allow suggesting ${esc(n)}">×</button></span>`).join(" ")}</div>`:""}
@@ -2476,14 +2491,15 @@ function wsTunePanel(loc){
   const ws=wsOf(loc), t=ws.tune, D=wsDraft(loc), busy=WSBUSY[loc];
   const o=Object.assign({},WS_TUNE_DEF,D.tune||{});
   const sel=(k,vals,fmt)=>`<select data-wst="${k}">${vals.map(v=>`<option value="${v}" ${Number(o[k])===v?"selected":""}>${fmt(v)}</option>`).join("")}</select>`;
-  const form=`<div class="row ws-row">
+  let form=`<div class="row ws-row">
       <label class="f">Healthy win rate${sel("target",[0.3,0.4,0.5],v=>Math.round(v*100)+"%"+(v===0.3?" (a bit above a fair share)":v===0.4?" (solid)":" (dominant)"))}</label>
       <label class="f">Games per round${sel("per",[4,6,8],v=>v)}</label>
       <label class="f">Up to${sel("max",[3,5,8],v=>v+" rounds")}</label>
       <label class="f">Changes per round${sel("swaps",[2,3,5],v=>"up to "+v)}</label>
       ${busy==="tune"?`<button type="button" class="btn" data-ws="cancel">Stop after this game</button>`:`<button type="button" class="btn primary" data-ws="tune" ${busy||!sample?"disabled":""}>Tune until it wins</button>`}
     </div>
-    <div class="small muted">In a 4-player pod a fair share is 25%. Each round plays the games against the opponents above; if the deck falls short of the target, Claude makes the swaps it thinks are best (1-for-1, aimed at what went wrong and your plan, within your budget and bracket settings) and plays again. Cut cards go back to your general collection. This can take up to ${o.per*o.max} games (about a minute each), so keep the page open.</div>`;
+    <div class="small muted">In a 4-player pod a fair share is 25%. Each round plays the games against the opponents above; if the deck falls short of the target, Claude makes the swaps it thinks are best (1-for-1, aimed at what went wrong and your plan, within your budget and bracket settings above) and plays again. Cut cards go back to your general collection. This can take up to ${o.per*o.max} games (about a minute each), so keep the page open.</div>`;
+  form=noBudgetUi(loc)+form;
   if(busy==="tune") return form+`<div class="progress"><span class="dot"></span> ${esc(WSPROG[loc]||"Starting…")}</div>`+(t?wsTuneResult(loc,t,true):"");
   return form+(t?wsTuneResult(loc,t,false):"");
 }
@@ -3766,6 +3782,7 @@ $("deckGrid").addEventListener("click",e=>{
 $("deckDetail").addEventListener("change",e=>{
   if(e.target.matches&&e.target.matches("[data-swap]")&&OPENDECK){ const set=SWAPOFF[OPENDECK]=SWAPOFF[OPENDECK]||new Set(), i=Number(e.target.dataset.swap); if(e.target.checked) set.delete(i); else set.add(i); renderDecks(); return; }
   if(e.target.matches&&e.target.matches("[data-swback]")){ SWAPBACK.v=e.target.checked; renderDecks(); return; }
+  if(e.target.matches&&e.target.matches("[data-upnb]")&&OPENDECK){ setNoBudget(OPENDECK,e.target.checked); return; }
   if(e.target.matches&&e.target.matches("[data-upo]")&&OPENDECK){ const k=e.target.dataset.upo, v=e.target.value; setMeta(OPENDECK,{upOpts:Object.assign(upOpts(OPENDECK),{[k]:k==="owned"?v:Number(v)})}); renderDecks(); return; }
   if(e.target.matches&&e.target.matches("[data-askch]")&&OPENDECK){ const id=OPENDECK+"|"+e.target.dataset.askch, set=ASKOFF[id]=ASKOFF[id]||new Set(); if(e.target.checked) set.delete(e.target.dataset.tag); else set.add(e.target.dataset.tag); renderDecks(); return; }
   const ps=e.target.closest("[data-dpre]"); if(ps&&OPENDECK){ setMeta(OPENDECK,{precon:ps.value}); renderDecks(); toast(ps.value==="none"?"This deck won't be compared with a precon.":"Questions will compare with "+ps.options[ps.selectedIndex].text.split(" · ")[0]+"."); return; }

@@ -12,7 +12,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 function loadPage({ storage = {} } = {}) {
   let src = fs.readFileSync(path.join(root, "public/js/app.js"), "utf8");
-  const hook = "globalThis.__T={get S(){return S},parseList,rowsToCards,parsePasted,collAddMany,owned,COLL,spent,exportText,deckCount,mainSize,runPlaytest,get PT(){return PT},applyPlaytest,preconsFor,preconText,get PRE(){return PRE},acMatch,parseLoose,pipCount,blockReason,fitBudget,enforceBracket,get CMDS(){return CMDS},describePlans,readPlansAnswer,setSample:(f)=>{sample=f;},loadExample,saveDeck,discardDeck,clearCollection,collSet,deleteLocation,moveLocation,decksList,ownedWhere,uniqueCards,commanderCandidates,deckCommanders,deckColors,deckSig,setMeta,describeDeck,suggestDeck,renameDeck,get DECKMETA(){return DECKMETA},ownedCandidates,checkOwned,useOwned,spinDeck,refine,cardRoles,deckHealth,upgradeCandidates,suggestDeck,set SNAPV(v){SNAP=v;},deckPdf,deckPrintGroups,copyText,collText,loadMetaRemote,set CDB(v){cdb=v;cuid=v?'u1':null;},splitChanges,applyAskChanges,applySwaps,get SWAPOFF(){return SWAPOFF},openDeckInBuilder,deckBracket,typeGroup,askDeck,preconMatches,preconDiff,deckPrecon,get PREDATA(){return PRE},rulesBracket,ownedCommanders,ownedPoolFor,colorGroup,get SPIN(){return SPIN},setLive:(v)=>{LIVE=v;},putCard:(d)=>{CARDDB[key(d.name)]=d;},get DECKERR(){return DECKERR},save,buildsAll,get DIRTY(){return DIRTY},setWs,wsOf,swCompare,wsTune,wsRestore,wsDraft,wsSaveGoal,wsLogGame,wsPlanCheck,wsOdds,wsDeal,wsRun,wsReport,wsFocus,wsFix,wsPanel,wsOpps,wsOppInfo,wsAddPod,get WSOPEN(){return WSOPEN},get WSERR(){return WSERR},renderDeckDetail,set OPENDECKV(v){OPENDECK=v;}};\n";
+  const hook = "globalThis.__T={get S(){return S},parseList,rowsToCards,parsePasted,collAddMany,owned,COLL,spent,exportText,deckCount,mainSize,runPlaytest,get PT(){return PT},applyPlaytest,preconsFor,preconText,get PRE(){return PRE},acMatch,parseLoose,pipCount,blockReason,fitBudget,enforceBracket,get CMDS(){return CMDS},describePlans,readPlansAnswer,setSample:(f)=>{sample=f;},loadExample,saveDeck,discardDeck,clearCollection,collSet,deleteLocation,moveLocation,decksList,ownedWhere,uniqueCards,commanderCandidates,deckCommanders,deckColors,deckSig,setMeta,describeDeck,suggestDeck,renameDeck,get DECKMETA(){return DECKMETA},ownedCandidates,checkOwned,useOwned,spinDeck,refine,cardRoles,deckHealth,upgradeCandidates,suggestDeck,set SNAPV(v){SNAP=v;},deckPdf,deckPrintGroups,copyText,collText,loadMetaRemote,set CDB(v){cdb=v;cuid=v?'u1':null;},splitChanges,applyAskChanges,applySwaps,get SWAPOFF(){return SWAPOFF},openDeckInBuilder,deckBracket,typeGroup,askDeck,preconMatches,preconDiff,deckPrecon,get PREDATA(){return PRE},rulesBracket,ownedCommanders,ownedPoolFor,colorGroup,get SPIN(){return SPIN},setLive:(v)=>{LIVE=v;},putCard:(d)=>{CARDDB[key(d.name)]=d;},get DECKERR(){return DECKERR},save,buildsAll,get DIRTY(){return DIRTY},setWs,wsOf,swCompare,setNoBudget,upOpts,wsTune,wsRestore,wsDraft,wsSaveGoal,wsLogGame,wsPlanCheck,wsOdds,wsDeal,wsRun,wsReport,wsFocus,wsFix,wsPanel,wsOpps,wsOppInfo,wsAddPod,get WSOPEN(){return WSOPEN},get WSERR(){return WSERR},renderDeckDetail,set OPENDECKV(v){OPENDECK=v;}};\n";
   src = src.replace("// ================= boot =================", hook + "// ================= boot =================");
   const data = {
     cmdData: fs.readFileSync(path.join(root, "public/data/commanders.json"), "utf8"),
@@ -737,5 +737,32 @@ test("workshop: tune until it wins plays rounds, makes swaps, lists them and can
   T.wsRestore("Lathril", t.start, "before");
   const after = plain([...T.COLL.values()].filter((v) => v.loc === "Lathril").map((v) => v.n));
   assert.ok(after.includes("Elf Filler 0") && !after.includes("Harmonize"), "undo all puts the deck back");
+  T.SNAPV = null;
+});
+
+test("no budget, stay at this bracket: any price, no owned bias, bracket pinned, no combo-completing adds below 3", async () => {
+  const { T, els } = loadPage();
+  await new Promise((r) => setImmediate(r));
+  const put = (name, extra = {}) => T.putCard({ name, type: "Creature — Elf", text: "Elf things.", mv: 2, ci: ["G"], legal: "legal", mana: "{1}{G}", usd: 1, ...extra });
+  put("Lathril, Blade of the Elves", { ci: ["B", "G"], mv: 4, type: "Legendary Creature — Elf" });
+  const fillers = Array.from({ length: 60 }, (_, i) => "Elf Filler " + i); fillers.forEach((n) => put(n));
+  put("Pricey Bomb", { usd: 80 }); put("Owned Meh", { usd: 1 }); put("Combo Piece", { usd: 2 });
+  T.collAddMany([{ n: "Lathril, Blade of the Elves", q: 1 }, { n: "Forest", q: 39 }].concat(fillers.map((n) => ({ n, q: 1 }))), "add", "Lathril");
+  T.collAddMany([{ n: "Owned Meh", q: 1 }], "add", "");
+  T.setMeta("Lathril", { commanders: ["Lathril, Blade of the Elves"], upOpts: { maxPrice: 5, owned: "prefer" } });
+  const pool = { pool: [{ n: "Pricey Bomb", inc: 40, syn: 30 }, { n: "Owned Meh", inc: 38, syn: 30 }, { n: "Combo Piece", inc: 60, syn: 50 }] };
+  T.SNAPV = { at: Date.now(), edh: {}, combos: { Lathril: { included: [], almost: [{ cards: ["Elf Filler 3", "Combo Piece"], missing: ["Combo Piece"], makes: ["Infinite mana"] }] } } };
+  let C = T.upgradeCandidates("Lathril", pool);
+  assert.ok(!C.adds.some((a) => a.n === "Pricey Bomb"), "budget cap applies before");
+  const lvl = T.deckBracket("Lathril").level; assert.ok(lvl < 3);
+  T.setNoBudget("Lathril", true);
+  const o = T.upOpts("Lathril"); assert.equal(o.nobudget, true); assert.equal(o.maxPrice, 0); assert.equal(o.owned, "any"); assert.equal(o.bracket, lvl, "bracket pinned to today's level");
+  C = T.upgradeCandidates("Lathril", pool);
+  assert.deepEqual(plain(C.adds.map((a) => a.n)), ["Pricey Bomb", "Owned Meh"], "pricey card allowed, owned card gets no bonus, combo piece blocked below bracket 3");
+  T.OPENDECKV = "Lathril"; T.WSOPEN.Lathril = true; T.renderDeckDetail();
+  assert.match(els.deckDetail.innerHTML, /No budget, stay at bracket \d/);
+  let prompt = ""; const fake = () => Promise.resolve({ text: "" }); fake.json = async (p) => { prompt = p; return { summary: "s", howToPlay: [], swaps: [] }; }; T.setSample(fake);
+  await T.suggestDeck("Lathril"); assert.match(prompt, /BUDGET: none/);
+  T.setNoBudget("Lathril", false); assert.equal(T.upOpts("Lathril").owned, "prefer"); assert.equal(T.upOpts("Lathril").bracket, 0);
   T.SNAPV = null;
 });

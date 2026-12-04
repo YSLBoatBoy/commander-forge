@@ -527,3 +527,6 @@ aside{position:sticky;top:calc(12px + env(safe-area-inset-top,0px));display:grid
 @media (max-width:640px){ .swcmp{grid-template-columns:1fr;margin-left:0} }
 .ws-chg{margin:4px 0 0;padding-left:20px;display:grid;gap:6px;font-size:.92rem}
 .ws-chg .p{color:var(--ok);font-weight:600} .ws-chg .m{color:var(--bad);font-weight:600;margin-left:6px}
+.nobudget{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:var(--r);padding:8px 12px;background:var(--bg);cursor:pointer}
+.nobudget input{margin-top:3px}
+.nobudget>span{display:grid;gap:2px}
