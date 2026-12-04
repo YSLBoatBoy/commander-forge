@@ -1778,7 +1778,12 @@ function upgradeCandidates(loc,edh,extra){
   }).filter(Boolean).sort((a,b)=>a.score-b.score).slice(0,30);
   // adds: EDHREC cards this deck doesn't run, checked against colors, legality, budget, bracket and ownership
   let gcLeft=gcRoom;
-  const adds=((edh&&edh.pool)||[]).filter(p=>!here.has(key(p.n))&&!noadd.has(key(p.n))&&!BASIC_NAMES.test(p.n)).map(p=>{
+  // a chosen EDHREC theme (from a gameplan change) adds that theme's cards to the pool and favors them
+  const themeList=extra.theme&&edh&&edh.themeLists&&edh.themeLists[extra.theme]||null;
+  const themeSet=new Set((themeList||[]).map(([n])=>key(n)));
+  const basePool=((edh&&edh.pool)||[]), inPool=new Set(basePool.map(p=>key(p.n)));
+  const pool=themeList?basePool.concat(themeList.filter(([n])=>!inPool.has(key(n))).map(([n,syn,inc])=>({n,syn,inc}))):basePool;
+  const adds=pool.filter(p=>!here.has(key(p.n))&&!noadd.has(key(p.n))&&!BASIC_NAMES.test(p.n)).map(p=>{
     const d=CARDDB[key(p.n)], ow=owned(p.n), inBinder=ow&&ow.locs.some(l=>!l.loc);
     if(d&&d.legal&&d.legal!=="legal") return null;
     if(d&&d.ci&&d.ci.some(c=>!cols.has(c))&&cols.size) return null;
@@ -1789,7 +1794,7 @@ function upgradeCandidates(loc,edh,extra){
     if(o.maxPrice&&!ow&&d&&d.usd!=null&&d.usd>o.maxPrice) return null;
     if(target<3&&comboMakers.has(key(p.n))) return null;   // would complete a two-card combo, which makes it bracket 3
     const r=[...cardRoles(p.n)];
-    let score=(p.inc||0)+Math.max(0,p.syn)*1.2+(o.owned==="any"?0:(inBinder?18:ow?6:0))+(o.owned==="prefer"&&ow?6:0)+(r.some(x=>need[x])?16:0);
+    let score=(p.inc||0)+Math.max(0,p.syn)*1.2+(o.owned==="any"?0:(inBinder?18:ow?6:0))+(o.owned==="prefer"&&ow?6:0)+(r.some(x=>need[x])?16:0)+(themeSet.has(key(p.n))?20:0);
     return {n:d?d.name:p.n,inc:p.inc,syn:p.syn,decks:p.decks,roles:r,usd:d?d.usd:null,gc:f.gc,owned:ow?(inBinder?"binder":"deck"):"",where:ow?ownedWhere(ow):"",score,known:!!d};
   }).filter(Boolean).sort((a,b)=>b.score-a.score).filter(c=>{ if(!c.gc) return true; if(gcLeft>0){ gcLeft--; return true; } return false; }).slice(0,60);
   return {cuts,adds,health,need,surplus,target,gcRoom,edh:!!edh};
@@ -1816,7 +1821,7 @@ async function suggestDeck(loc,opts){
 COMMANDER: ${deckCmdText(loc)}
 TARGET: bracket ${C.target} (${rules.name}). ${rules.gc===Infinity?"Game Changers allowed.":`Game Changers allowed: up to ${rules.gc}; the deck has ${b.gc.length}.`}
 ${o.nobudget?`BUDGET: none. Pick the strongest cards for this deck regardless of price or whether the player owns them, but the deck must stay at bracket ${C.target}: no swap may push it higher${C.target<3?" (no two-card infinite combos)":""}.\n`:""}
-${(wsOf(loc).goal||{}).text?`PLAYER'S PLAN FOR THIS DECK (every swap should move the deck toward this): ${wsGoalText(loc)}\n`:""}${opts.focus?`WORKSHOP FINDINGS (from the player's real games and simulated games; aim most swaps at fixing these):\n${opts.focus}\n`:""}DECK (${deckCopies(loc)} cards):
+${(wsOf(loc).goal||{}).text?`PLAYER'S PLAN FOR THIS DECK (every swap should move the deck toward this): ${wsGoalText(loc)}\n`:""}${opts.pivot?`THE GAMEPLAN HAS JUST CHANGED (the old plan wasn't winning): ${opts.pivot}\nMost swaps should move the deck to the NEW plan: cut cards that only served the old plan and add the new plan's engines, enablers and finishers.\n`:""}${opts.focus?`WORKSHOP FINDINGS (from the player's real games and simulated games; aim most swaps at fixing these):\n${opts.focus}\n`:""}DECK (${deckCopies(loc)} cards):
 ${deckListText(loc)}
 DECK HEALTH (counted by the app from each card's rules text): ${healthTxt}.
 ${h.notes.length?"ISSUES: "+h.notes.map(x=>x.text).join("; ")+".\n":""}${desc&&desc.summary?`HOW IT WORKS (earlier analysis): ${desc.summary}\n`:""}${combos&&combos.almost&&combos.almost.length?`COMBOS ONE CARD AWAY (Commander Spellbook): ${combos.almost.slice(0,8).map(v=>v.cards.join(" + ")+` (missing ${v.missing.join(", ")}; ${v.makes.join(", ")})`).join("; ")}\n`:""}
@@ -1827,7 +1832,7 @@ ADD CANDIDATES (cards EDHREC players run with this commander that this deck does
 ${C.adds.map(line).join("\n")||"(none passed the checks)"}`:`No EDHREC data is available, so use your own knowledge for adds, but each add must be Commander-legal, inside the commander's color identity, not already in the deck${o.maxPrice?`, and under $${o.maxPrice}`:""}.${spare.length?`\nCARDS THE PLAYER OWNS BUT ISN'T USING (prefer these): ${spare.join("; ")}`:""}`}
 
 How to choose:
-- Suggest 6-10 swaps, best first. Each swap is one add and one cut.${C.edh?" Never name a card that isn't in the lists above.":""}
+- Suggest ${opts.swapCount||"6-10"} swaps, best first. Each swap is one add and one cut.${C.edh?" Never name a card that isn't in the lists above.":""}
 - Fix the issues first: if a role is short, add that role and cut from a role with a surplus or a card that does little.
 - Otherwise replace a card with one that does the same job better (ramp for ramp, removal for removal), keeping lands in range.
 - A low EDHREC number alone isn't a reason to cut a card that clearly fits this commander's plan; say so when you keep one.
@@ -2428,7 +2433,7 @@ async function wsRun(loc,n){
 
 
 // ---- tune until it wins: play a round, let Claude make the swaps it thinks are best, repeat ----
-const WS_TUNE_DEF={target:0.4,per:6,max:5,swaps:3};
+const WS_TUNE_DEF={target:0.4,per:6,max:5,swaps:3,replan:false};
 const wsDeckList = loc => deckEntries(loc).map(v=>[v.n,v.q]);
 function wsGameBrief(g){ return {place:g.place,result:g.result,endTurn:g.endTurn,winner:g.winner,lesson:g.lesson,keyMoment:g.keyMoment,fellShort:g.fellShort,mvp:g.mvp,dead:g.dead,opps:g.opps}; }
 async function wsTune(loc,opt){
@@ -2436,7 +2441,8 @@ async function wsTune(loc,opt){
   if(deckCopies(loc)<60){ WSERR[loc]="Add at least 60 cards to the deck before tuning."; renderDecks(); return; }
   opt=Object.assign({},WS_TUNE_DEF,opt||{});
   WSBUSY[loc]="tune"; delete WSERR[loc]; const ctl=WSCTL[loc]=new AbortController();
-  const tune={at:Date.now(),target:opt.target,per:opt.per,max:opt.max,swaps:opt.swaps,status:"running",rounds:[],start:wsDeckList(loc)};
+  const tune={at:Date.now(),target:opt.target,per:opt.per,max:opt.max,swaps:opt.swaps,replan:!!opt.replan,status:"running",rounds:[],pivots:[],start:wsDeckList(loc),goalStart:Object.assign({},wsOf(loc).goal||{})};
+  let theme="", lastPivot=0;
   // turn-by-turn logs stay in the newest simulation run only; the tuning record keeps the short version
   const save=()=>setWs(loc,{tune:Object.assign(JSON.parse(JSON.stringify(tune)),{rounds:tune.rounds.map(r=>Object.assign({},r,{games:r.games.map(wsGameBrief)}))})});
   const added=new Set(), cut=new Set();
@@ -2464,13 +2470,30 @@ async function wsTune(loc,opt){
       if(r===opt.max){ tune.status="limit"; break; }
       // ask for swaps aimed at this round's problems and apply the best few, 1-for-1 so the deck stays 100 cards
       WSPROG[loc]=`Round ${r}: ${round.wins} of ${round.games.length} won. Claude is picking changes…`; renderDecks();
+      // is the plan itself the problem? (at most twice, and not right after a change)
+      let pivot=null;
+      if(opt.replan&&tune.pivots.length<2&&(!lastPivot||r-lastPivot>=2)){
+        WSPROG[loc]=`Round ${r}: ${round.wins} of ${round.games.length} won. Claude is judging whether the gameplan is the problem…`; renderDecks();
+        try{
+          const rp=await wsReplan(loc,round,tune,ctl.signal);
+          if(rp.change){
+            const from=(wsOf(loc).goal||{}).text||"";
+            pivot={round:r,from,to:rp.plan,why:rp.why,theme:rp.theme,winTurn:rp.winTurn};
+            tune.pivots.push(pivot); lastPivot=r; if(rp.theme) theme=rp.theme;
+            setWs(loc,{goal:Object.assign({},wsOf(loc).goal||{},{text:rp.plan,winTurn:rp.winTurn||(wsOf(loc).goal||{}).winTurn||0,at:Date.now()})});
+            round.pivot=pivot; save();
+          }
+        }catch(e){ if(e&&e.code==="cancelled"||ctl.signal.aborted){ tune.status="stopped"; break; } }
+      }
+      WSPROG[loc]=`Round ${r}: ${round.wins} of ${round.games.length} won. Claude is picking ${pivot?"changes for the new gameplan":"changes"}…`; renderDecks();
+      const nSwaps=pivot?Math.max(opt.swaps,8):opt.swaps;
       const f=wsFocus(loc);
-      await suggestDeck(loc,{focus:f.text+(added.size?`\n- Cards added earlier in this tuning (keep them unless they clearly failed): ${[...added].join(", ")}`:""),needRoles:f.roles,cutFirst:f.cuts,protect:[...added],avoidAdd:[...cut]});
+      await suggestDeck(loc,{focus:f.text+(added.size?`\n- Cards added earlier in this tuning (keep them unless they clearly failed): ${[...added].join(", ")}`:""),needRoles:f.roles,cutFirst:f.cuts,protect:[...added],avoidAdd:[...cut],theme,pivot:pivot?`from "${pivot.from||"the deck's natural plan"}" to "${pivot.to}"`:"",swapCount:pivot?`${nSwaps}-${nSwaps+4}`:""});
       WSBUSY[loc]="tune";
       if(DECKERR[loc]) throw {code:"sugg",message:"Couldn't pick changes: "+DECKERR[loc]};
       if(ctl.signal.aborted){ tune.status="stopped"; break; }
       const sg=(DECKMETA[loc]||{}).sugg; const here=new Set(deckEntries(loc).map(v=>key(v.n)));
-      const pick=(sg&&sg.swaps||[]).map((x,i)=>({x,i})).filter(({x})=>!x.done&&x.add&&x.cut&&here.has(key(x.cut))&&!here.has(key(x.add))&&!added.has(x.add)).slice(0,opt.swaps);
+      const pick=(sg&&sg.swaps||[]).map((x,i)=>({x,i})).filter(({x})=>!x.done&&x.add&&x.cut&&here.has(key(x.cut))&&!here.has(key(x.add))&&!added.has(x.add)).slice(0,nSwaps);
       if(!pick.length){ tune.status="stuck"; break; }
       applyDeckChanges(loc,pick.map(p=>p.x.cut),pick.map(p=>p.x.add),true);
       pick.forEach(({x})=>{ x.done=true; added.add(x.add); cut.add(x.cut); round.changes.push({add:x.add,cut:x.cut,why:x.why||"",role:x.role||""}); });
@@ -2482,6 +2505,26 @@ async function wsTune(loc,opt){
   tune.end=wsDeckList(loc); tune.done=Date.now(); save();
   delete WSBUSY[loc]; delete WSPROG[loc]; delete WSCTL[loc]; renderDecks();
   toast(tune.status==="reached"?`“${loc}” hit the target win rate after ${tune.rounds.length} round${tune.rounds.length>1?"s":""}.`:`Tuning ${tune.status==="stopped"?"stopped":"finished"}. See the Workshop for every change.`);
+}
+// Ask Claude whether the plan itself is the problem; if so, pick a stronger plan for this commander at the same bracket.
+async function wsReplan(loc,round,tune,signal){
+  const edh=await edhFor(loc), g=wsOf(loc).goal||{}, b=wsTable(loc), target=upOpts(loc).bracket||deckBracket(loc).level;
+  const themes=((edh&&edh.themes)||[]).slice(0,12).map(t=>`${t.name} [${t.slug}] (${t.count} decks${edh.themeLists&&edh.themeLists[t.slug]?", card list available":""})`);
+  const res=tune.rounds.filter(r=>r.rate!=null).map(r=>`round ${r.n}: ${r.wins}/${r.games.length} won, avg place ${r.avgPlace.toFixed(1)}`).join("; ");
+  const tags={}; round.games.forEach(x=>x.fellShort.forEach(f=>tags[f.tag]=(tags[f.tag]||0)+1));
+  const r=firstObj(await sample.json(`You are an expert Magic: The Gathering Commander coach. A deck is being tuned toward a ${Math.round(tune.target*100)}% win rate in 4-player pods (${WS_BRACKET_TABLE[b]}) and it isn't getting there. Decide whether the GAMEPLAN itself is the problem (lackluster for this commander or this table), or whether the plan is fine and only the card choices need work.
+COMMANDER: ${deckCmdText(loc)}
+CURRENT PLAN: ${g.text?`"${g.text}"`:"(none written; the deck's natural plan)"}
+RESULTS SO FAR: ${res}. Most common problems last round: ${Object.entries(tags).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([t,c])=>WS_TAGS[t].label+" ×"+c).join(", ")||"none named"}.
+Lessons from the games: ${round.games.map(x=>x.lesson).filter(Boolean).slice(0,6).join(" | ")}
+EDHREC THEMES FOR THIS COMMANDER: ${themes.join("; ")||"(none available)"}
+DECK:
+${deckListText(loc)}
+
+The new plan must stay at bracket ${target} (no more Game Changers than allowed, no land denial or extra turns beyond it${target<3?", no two-card infinite combos":""}). Price doesn't matter. Prefer a plan this commander is genuinely good at, ideally one of the EDHREC themes with a card list, and one the current list can reach in a few rounds of swaps.
+Reply with only one JSON object:
+{"change":true|false,"why":"2 sentences: why the current plan is or isn't the problem","plan":"if change: the new plan in 2-3 plain sentences, written the way the player would describe it","theme":"the EDHREC theme slug it follows, or \"\"","winTurn":<turn this plan should win by>}`,{modelTier:"default",signal,cache:false}));
+  return {change:!!r.change&&!!String(r.plan||"").trim(),why:String(r.why||"").slice(0,400),plan:String(r.plan||"").trim().slice(0,800),theme:String(r.theme||"").trim().toLowerCase().replace(/[^a-z0-9-]/g,""),winTurn:Math.max(0,Math.min(15,Math.round(Number(r.winTurn)||0)))};
 }
 // Put the deck back to how it was at a round (or before tuning), moving cards to and from the general collection.
 function wsRestore(loc,list,label){
@@ -2504,6 +2547,8 @@ function wsTunePanel(loc){
       <label class="f">Changes per round${sel("swaps",[2,3,5],v=>"up to "+v)}</label>
       ${busy==="tune"?`<button type="button" class="btn" data-ws="cancel">Stop after this game</button>`:`<button type="button" class="btn primary" data-ws="tune" ${busy||!sample?"disabled":""}>Tune until it wins</button>`}
     </div>
+    <label class="nobudget"><input type="checkbox" data-wst-replan ${o.replan?"checked":""}> <span><b>If the gameplan is lackluster, let Claude change it</b><span class="small muted"> When a round falls short, Claude judges whether the plan itself is the problem. If so, it picks a stronger plan for this commander (from its EDHREC themes, at the same bracket), rewrites your plan in step 1 and makes a bigger round of swaps toward it. At most twice per run.</span></span></label>
+    ${busy?"":`<div class="ws-anyway"><button type="button" class="btn" data-ws="anyway" ${!sample?"disabled":""}>Get it to 40% at bracket ${upOpts(loc).bracket||deckBracket(loc).level}, any way it takes</button><span class="small muted">Turns on no budget (bracket locked), lets Claude change the gameplan, and plays up to 8 rounds of 6 games with up to 5 changes a round. Undo all puts the deck and your plan back.</span></div>`}
     <div class="small muted">In a 4-player pod a fair share is 25%. Each round plays the games against the opponents above; if the deck falls short of the target, Claude makes the swaps it thinks are best (1-for-1, aimed at what went wrong and your plan, within your budget and bracket settings above) and plays again. Cut cards go back to your general collection. This can take up to ${o.per*o.max} games (about a minute each), so keep the page open.</div>`;
   form=noBudgetUi(loc)+form;
   if(busy==="tune") return form+`<div class="progress"><span class="dot"></span> ${esc(WSPROG[loc]||"Starting…")}</div>`+(t?wsTuneResult(loc,t,true):"");
@@ -2521,9 +2566,10 @@ function wsTuneResult(loc,t,running){
     : t.status==="stuck"?`<div class="warnbox small"><b>Stopped after round ${R.length}:</b> Claude found no more swaps that pass the checks (colors, budget, bracket, ownership settings). Loosen those in Change suggestions to let it go further.</div>`
     : t.status==="error"?`<div class="err small">Stopped: ${esc(t.err||"something went wrong")}</div>`
     : `<div class="note small">Stopped after round ${R.length}.</div>`;
-  const rows=R.map((r,i)=>`<tr><td>Round ${r.n}${i===best&&best!==R.length-1?' <span class="tag own">best</span>':""}</td><td>${r.wins!=null?`${r.wins}–${r.games.length-r.wins}`:"…"}</td><td>${pctTxt(r.rate)}</td><td>${r.avgPlace!=null?r.avgPlace.toFixed(1):"—"}</td><td>${r.changes.length?r.changes.length+" swap"+(r.changes.length>1?"s":""):i===R.length-1?"—":"none"}</td></tr>`).join("");
-  const chg=all.length?`<div><span class="eyebrow">Every change Claude made (${all.length})</span><ol class="ws-chg">${all.map(c=>`<li><span class="muted small">After round ${c.round}</span> <span class="p">+ ${esc(c.add)}</span> <span class="m">− ${esc(c.cut)}</span>${c.role?` <span class="tag">${esc(c.role)}</span>`:""}${c.why?`<div class="small muted">${esc(c.why)}</div>`:""}</li>`).join("")}</ol></div>`:'<p class="small muted">No changes made yet.</p>';
-  const btns=running||!all.length?"":`<div class="row ws-row"><button type="button" class="btn" data-wsrestore="start">Undo all changes</button>${best>=0&&best!==R.length-1?`<button type="button" class="btn" data-wsrestore="${best}">Go back to round ${best+1}'s version (${pctTxt(R[best].rate)})</button>`:""}<span class="small muted">Started ${ago(t.at)}.</span></div>`;
+  const rows=R.map((r,i)=>`<tr><td>Round ${r.n}${i===best&&best!==R.length-1?' <span class="tag own">best</span>':""}</td><td>${r.wins!=null?`${r.wins}–${r.games.length-r.wins}`:"…"}</td><td>${pctTxt(r.rate)}</td><td>${r.avgPlace!=null?r.avgPlace.toFixed(1):"—"}</td><td>${r.pivot?'<span class="tag info">new plan</span> ':""}${r.changes.length?r.changes.length+" swap"+(r.changes.length>1?"s":""):i===R.length-1?"—":"none"}</td></tr>`).join("");
+  const piv=(t.pivots||[]).map(p=>`<div class="ws-pivot"><span class="eyebrow">Gameplan changed after round ${p.round}</span><div class="small"><span class="muted">From:</span> ${esc(p.from||"the deck's natural plan")}</div><div class="small"><b>To:</b> ${esc(p.to)}${p.winTurn?` <span class="muted">(aim: win by turn ${p.winTurn})</span>`:""}</div>${p.why?`<div class="small muted">${esc(p.why)}</div>`:""}</div>`).join("");
+  const chg=piv+(all.length?`<div><span class="eyebrow">Every change Claude made (${all.length})</span><ol class="ws-chg">${all.map(c=>`<li><span class="muted small">After round ${c.round}</span> <span class="p">+ ${esc(c.add)}</span> <span class="m">− ${esc(c.cut)}</span>${c.role?` <span class="tag">${esc(c.role)}</span>`:""}${c.why?`<div class="small muted">${esc(c.why)}</div>`:""}</li>`).join("")}</ol></div>`:'<p class="small muted">No changes made yet.</p>');
+  const btns=running||!all.length?"":`<div class="row ws-row"><button type="button" class="btn" data-wsrestore="start">Undo all changes${(t.pivots||[]).length?" and the plan":""}</button>${best>=0&&best!==R.length-1?`<button type="button" class="btn" data-wsrestore="${best}">Go back to round ${best+1}'s version (${pctTxt(R[best].rate)})</button>`:""}<span class="small muted">Started ${ago(t.at)}.</span></div>`;
   return `${head}<table class="ws-prog"><thead><tr><th>Round</th><th>Record</th><th>Win rate</th><th>Avg place</th><th>Changes after</th></tr></thead><tbody>${rows}</tbody></table>${chg}${btns}`;
 }
 
@@ -2669,7 +2715,7 @@ function wsLogGame(loc){
 function wsClick(e,loc){
   const t=e.target.closest("[data-wsj-tag]"); if(t){ const s=wsDraft(loc).j.tags, k=t.dataset.wsjTag; s.has(k)?s.delete(k):s.add(k); renderDecks(); return true; }
   const del=e.target.closest("[data-wsdel]"); if(del){ const games=(wsOf(loc).games||[]).slice(); games.splice(Number(del.dataset.wsdel),1); setWs(loc,{games}); renderDecks(); return true; }
-  const rs=e.target.closest("[data-wsrestore]"); if(rs){ const t=wsOf(loc).tune; if(!t) return true; const v=rs.dataset.wsrestore; if(v==="start") wsRestore(loc,t.start,"how it was before tuning"); else { const r=t.rounds[Number(v)]; if(r) wsRestore(loc,r.deck,`round ${r.n}'s version`); } return true; }
+  const rs=e.target.closest("[data-wsrestore]"); if(rs){ const t=wsOf(loc).tune; if(!t) return true; const v=rs.dataset.wsrestore; if(v==="start"){ wsRestore(loc,t.start,"how it was before tuning"); if(t.pivots&&t.pivots.length&&t.goalStart) setWs(loc,{goal:t.goalStart}); } else { const r=t.rounds[Number(v)]; if(r) wsRestore(loc,r.deck,`round ${r.n}'s version`); } return true; }
   const pd=e.target.closest("[data-wspoddel]"); if(pd){ wsDelPod(pd.dataset.wspoddel); return true; }
   const b=e.target.closest("[data-ws]"); if(!b) return false; const a=b.dataset.ws;
   if(a==="podToggle"){ const D=wsDraft(loc); setTimeout(()=>{ const d=$("deckDetail").querySelector(".ws-pod"); D.podOpen=!!(d&&d.open); },0); return true; }
@@ -2682,6 +2728,7 @@ function wsClick(e,loc){
   else if(a==="cancel"){ if(WSCTL[loc]) WSCTL[loc].abort(); }
   else if(a==="fix") wsFix(loc);
   else if(a==="tune") wsTune(loc,wsDraft(loc).tune);
+  else if(a==="anyway"){ const D=wsDraft(loc); D.tune={target:0.4,per:6,max:8,swaps:5,replan:true}; if(!upOpts(loc).nobudget) setNoBudget(loc,true); wsTune(loc,D.tune); }
   else if(a==="podAdd") wsAddPod(loc);
   return true;
 }
@@ -2690,6 +2737,7 @@ function wsInput(e,loc){
   if(ds.wsg){ D.goal=D.goal||Object.assign({text:"",short:"",winTurn:"",bracket:""},wsOf(loc).goal||{}); D.goal[ds.wsg]=el.value; return true; }
   if(ds.wsj){ D.j[ds.wsj]=el.value; return true; }
   if(ds.wsp){ D.pod[ds.wsp]=el.value; return true; }
+  if(ds.wstReplan!=null){ D.tune=Object.assign({},D.tune||{}); D.tune.replan=el.checked; return true; }
   if(ds.wst){ D.tune=Object.assign({},D.tune||{}); D.tune[ds.wst]=Number(el.value); if(e.type==="change") renderDecks(); return true; }
   if(ds.wsN!=null){ D.n=Number(el.value)||3; if(e.type==="change") renderDecks(); return true; }
   if(ds.wsopp!=null&&e.type==="change"){ const o=wsOpps(loc).slice(); o[Number(ds.wsopp)]=el.value; setWs(loc,{opps:o}); renderDecks(); return true; }

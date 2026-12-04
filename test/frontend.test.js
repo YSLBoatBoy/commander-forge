@@ -868,3 +868,39 @@ test("playgroup deck: quantities count, commander taken from the first line, ful
   const info = T.wsOppInfo("p:" + p.id);
   assert.equal(info.count, 100); assert.ok(!info.cards.includes("Forest"), "basics left out of the card list"); assert.equal(info.cards.length, 84);
 });
+
+test("tune: a lackluster gameplan gets changed to a stronger theme, swaps follow it, undo restores the plan", async () => {
+  const { T, els } = loadPage();
+  await new Promise((r) => setImmediate(r));
+  const put = (name, extra = {}) => T.putCard({ name, type: "Creature — Elf", text: "Elf things.", mv: 2, ci: ["G"], legal: "legal", mana: "{1}{G}", usd: 1, ...extra });
+  put("Lathril, Blade of the Elves", { ci: ["B", "G"], mv: 4, type: "Legendary Creature — Elf" });
+  const fillers = Array.from({ length: 60 }, (_, i) => "Elf Filler " + i); fillers.forEach((n) => put(n));
+  ["Theme Card A", "Theme Card B", "Generic Good"].forEach((n) => put(n));
+  T.collAddMany([{ n: "Lathril, Blade of the Elves", q: 1 }, { n: "Forest", q: 39 }].concat(fillers.map((n) => ({ n, q: 1 }))), "add", "Lathril");
+  T.setMeta("Lathril", { commanders: ["Lathril, Blade of the Elves"] });
+  T.setWs("Lathril", { goal: { text: "Mill everyone with elves", winTurn: 12 } });
+  const snap = { at: Date.now(), combos: {}, edh: { "lathril-blade-of-the-elves": { numDecks: 1000, themes: [{ name: "Tokens", slug: "tokens", count: 900 }], themeLists: { tokens: [["Theme Card A", 40, 50], ["Theme Card B", 35, 45]] }, pool: [{ n: "Generic Good", inc: 30, syn: 5 }].concat(fillers.map((n, i) => ({ n, inc: 5 + (i % 9), syn: i % 7 }))) } } };
+  T.SNAPV = snap;
+  const C = T.upgradeCandidates("Lathril", snap.edh["lathril-blade-of-the-elves"], { theme: "tokens" });
+  assert.deepEqual(plain(C.adds.slice(0, 2).map((a) => a.n)).sort(), ["Theme Card A", "Theme Card B"], "theme cards join the pool and rank first");
+  let game = 0, suggPrompt = "", replans = 0;
+  const fake = () => Promise.resolve({ text: "" });
+  fake.json = async (p) => {
+    if (/simulating one 4-player/.test(p)) { game++; const won = game > 2; return { turns: [], result: won ? "win" : "loss", place: won ? 1 : 4, endTurn: 9, winner: "x", fellShort: won ? [] : [{ tag: "too_slow", turn: 8, what: "mill too slow" }], keyMoment: "k", lesson: "Milling is too slow here", mvp: [], dead: [] }; }
+    if (/Decide whether the GAMEPLAN itself is the problem/.test(p)) { replans++; assert.match(p, /Tokens \[tokens\]/); return { change: true, why: "Mill is too slow at this table.", plan: "Go wide with elf tokens and swing with Lathril.", theme: "tokens", winTurn: 8 }; }
+    suggPrompt = p; return { summary: "s", howToPlay: [], swaps: [{ add: "Theme Card A", cut: "Elf Filler 0", why: "tokens" }, { add: "Theme Card B", cut: "Elf Filler 1", why: "tokens" }] };
+  };
+  T.setSample(fake);
+  await T.wsTune("Lathril", { target: 0.4, per: 2, max: 3, swaps: 1, replan: true });
+  const t = T.wsOf("Lathril").tune;
+  assert.equal(t.status, "reached"); assert.equal(replans, 1); assert.equal(t.pivots.length, 1);
+  assert.equal(T.wsOf("Lathril").goal.text, "Go wide with elf tokens and swing with Lathril."); assert.equal(T.wsOf("Lathril").goal.winTurn, 8);
+  assert.match(suggPrompt, /THE GAMEPLAN HAS JUST CHANGED/); assert.match(suggPrompt, /Suggest 8-12 swaps/);
+  assert.equal(t.rounds[0].changes.length, 2, "a plan change allows a bigger round of swaps than the usual 1");
+  T.OPENDECKV = "Lathril"; T.WSOPEN.Lathril = true; T.renderDeckDetail();
+  const html = els.deckDetail.innerHTML;
+  assert.ok(html.includes("Gameplan changed after round 1") && html.includes("Undo all changes and the plan") && html.includes("any way it takes"));
+  T.wsRestore("Lathril", t.start, "before"); T.setWs("Lathril", { goal: t.goalStart });
+  assert.equal(T.wsOf("Lathril").goal.text, "Mill everyone with elves");
+  T.SNAPV = null;
+});
