@@ -1747,7 +1747,7 @@ function upOpts(loc){ return Object.assign({bracket:0,maxPrice:0,owned:"prefer"}
 function upgradeCandidates(loc,edh,extra){
   extra=extra||{}; const cutFirst=new Set((extra.cutFirst||[]).map(key));
   const m=DECKMETA[loc]||{}, o=upOpts(loc), em=edhMap(edh), cmds=new Set(deckCommanders(loc).map(key));
-  const locked=new Set((m.locked||[]).map(key)), noadd=new Set((m.noadd||[]).map(key));
+  const locked=new Set((m.locked||[]).concat(extra.protect||[]).map(key)), noadd=new Set((m.noadd||[]).concat(extra.avoidAdd||[]).map(key));
   const here=new Set(deckEntries(loc).map(v=>key(v.n)));
   const health=deckHealth(loc), need={}; health.notes.forEach(x=>{ if(x.need) need[x.role]=x.need; });
   (extra.needRoles||[]).forEach(r=>{ if(r!=="land"||health.counts.land<=ROLE_TARGETS.land[1]) need[r]=need[r]||2; });
@@ -2405,6 +2405,106 @@ async function wsRun(loc,n){
   delete WSBUSY[loc]; delete WSPROG[loc]; delete WSCTL[loc]; renderDecks();
 }
 
+
+// ---- tune until it wins: play a round, let Claude make the swaps it thinks are best, repeat ----
+const WS_TUNE_DEF={target:0.4,per:6,max:5,swaps:3};
+const wsDeckList = loc => deckEntries(loc).map(v=>[v.n,v.q]);
+function wsGameBrief(g){ return {place:g.place,result:g.result,endTurn:g.endTurn,winner:g.winner,lesson:g.lesson,keyMoment:g.keyMoment,fellShort:g.fellShort,mvp:g.mvp,dead:g.dead,opps:g.opps}; }
+async function wsTune(loc,opt){
+  if(needClaude()||WSBUSY[loc]) return;
+  if(deckCopies(loc)<60){ WSERR[loc]="Add at least 60 cards to the deck before tuning."; renderDecks(); return; }
+  opt=Object.assign({},WS_TUNE_DEF,opt||{});
+  WSBUSY[loc]="tune"; delete WSERR[loc]; const ctl=WSCTL[loc]=new AbortController();
+  const tune={at:Date.now(),target:opt.target,per:opt.per,max:opt.max,swaps:opt.swaps,status:"running",rounds:[],start:wsDeckList(loc)};
+  // turn-by-turn logs stay in the newest simulation run only; the tuning record keeps the short version
+  const save=()=>setWs(loc,{tune:Object.assign(JSON.parse(JSON.stringify(tune)),{rounds:tune.rounds.map(r=>Object.assign({},r,{games:r.games.map(wsGameBrief)}))})});
+  const added=new Set(), cut=new Set();
+  save();
+  try{
+    await loadDeckData(loc);
+    const opps=wsOpps(loc).map(wsOppInfo);
+    for(let r=1;r<=opt.max;r++){
+      const round={n:r,deck:wsDeckList(loc),sig:deckSig(loc),games:[],changes:[]}; tune.rounds.push(round);
+      for(let i=1;i<=opt.per;i++){
+        if(ctl.signal.aborted) break;
+        WSPROG[loc]=`Round ${r} of up to ${opt.max}: game ${i} of ${opt.per}…`; renderDecks();
+        try{ round.games.push(await wsPlayGame(loc,wsDeal(loc),opps,i,ctl.signal)); }
+        catch(e){ if(e&&e.code==="cancelled"||ctl.signal.aborted) break; }
+      }
+      if(ctl.signal.aborted){ tune.status="stopped"; break; }
+      if(!round.games.length) throw {code:"no_games",message:"None of this round's games finished. Check the AI settings and try again."};
+      round.wins=round.games.filter(g=>g.place===1).length; round.rate=round.wins/round.games.length;
+      round.avgPlace=round.games.reduce((a,g)=>a+g.place,0)/round.games.length;
+      // each round also counts as a normal simulation run (progress table, report, fixes)
+      const ws=wsOf(loc), older=(ws.runs||[]).slice(0,7).map(x=>Object.assign({},x,{games:(x.games||[]).map(g=>Object.assign({},g,{turns:undefined}))}));
+      setWs(loc,{runs:[{at:Date.now(),sig:round.sig,bracket:wsTable(loc),games:round.games,opps:opps.map(o=>o.name),fit:null,tune:r}].concat(older)});
+      save();
+      if(round.rate>=opt.target){ tune.status="reached"; break; }
+      if(r===opt.max){ tune.status="limit"; break; }
+      // ask for swaps aimed at this round's problems and apply the best few, 1-for-1 so the deck stays 100 cards
+      WSPROG[loc]=`Round ${r}: ${round.wins} of ${round.games.length} won. Claude is picking changes…`; renderDecks();
+      const f=wsFocus(loc);
+      await suggestDeck(loc,{focus:f.text+(added.size?`\n- Cards added earlier in this tuning (keep them unless they clearly failed): ${[...added].join(", ")}`:""),needRoles:f.roles,cutFirst:f.cuts,protect:[...added],avoidAdd:[...cut]});
+      WSBUSY[loc]="tune";
+      if(DECKERR[loc]) throw {code:"sugg",message:"Couldn't pick changes: "+DECKERR[loc]};
+      if(ctl.signal.aborted){ tune.status="stopped"; break; }
+      const sg=(DECKMETA[loc]||{}).sugg; const here=new Set(deckEntries(loc).map(v=>key(v.n)));
+      const pick=(sg&&sg.swaps||[]).map((x,i)=>({x,i})).filter(({x})=>!x.done&&x.add&&x.cut&&here.has(key(x.cut))&&!here.has(key(x.add))&&!added.has(x.add)).slice(0,opt.swaps);
+      if(!pick.length){ tune.status="stuck"; break; }
+      applyDeckChanges(loc,pick.map(p=>p.x.cut),pick.map(p=>p.x.add),true);
+      pick.forEach(({x})=>{ x.done=true; added.add(x.add); cut.add(x.cut); round.changes.push({add:x.add,cut:x.cut,why:x.why||"",role:x.role||""}); });
+      setMeta(loc,{sugg:sg,suggSig:deckSig(loc)});
+      save();
+    }
+  }catch(e){ if(!(e&&e.code==="cancelled")){ tune.status="error"; tune.err=errMsg(e); } else tune.status="stopped"; }
+  if(tune.status==="running") tune.status="stopped";
+  tune.end=wsDeckList(loc); tune.done=Date.now(); save();
+  delete WSBUSY[loc]; delete WSPROG[loc]; delete WSCTL[loc]; renderDecks();
+  toast(tune.status==="reached"?`“${loc}” hit the target win rate after ${tune.rounds.length} round${tune.rounds.length>1?"s":""}.`:`Tuning ${tune.status==="stopped"?"stopped":"finished"}. See the Workshop for every change.`);
+}
+// Put the deck back to how it was at a round (or before tuning), moving cards to and from the general collection.
+function wsRestore(loc,list,label){
+  const want=new Map(); list.forEach(([n,q])=>want.set(key(n),{n,q}));
+  const cuts=[], adds=[]; const have=new Map(); deckEntries(loc).forEach(v=>have.set(key(v.n),v));
+  have.forEach((v,k)=>{ const w=want.get(k); for(let i=0;i<v.q-(w?w.q:0);i++) cuts.push(v.n); });
+  want.forEach((w,k)=>{ const v=have.get(k); for(let i=0;i<w.q-(v?v.q:0);i++) adds.push(w.n); });
+  if(!cuts.length&&!adds.length){ toast("The deck is already that version."); return; }
+  const r=applyDeckChanges(loc,cuts,adds,true);
+  renderDecks(); toast(`“${loc}” is back to ${label}: ${r.summary}.`,{label:"Undo",fn:()=>{ r.undo(); renderDecks(); toast("Undone."); }});
+}
+function wsTunePanel(loc){
+  const ws=wsOf(loc), t=ws.tune, D=wsDraft(loc), busy=WSBUSY[loc];
+  const o=Object.assign({},WS_TUNE_DEF,D.tune||{});
+  const sel=(k,vals,fmt)=>`<select data-wst="${k}">${vals.map(v=>`<option value="${v}" ${Number(o[k])===v?"selected":""}>${fmt(v)}</option>`).join("")}</select>`;
+  const form=`<div class="row ws-row">
+      <label class="f">Healthy win rate${sel("target",[0.3,0.4,0.5],v=>Math.round(v*100)+"%"+(v===0.3?" (a bit above a fair share)":v===0.4?" (solid)":" (dominant)"))}</label>
+      <label class="f">Games per round${sel("per",[4,6,8],v=>v)}</label>
+      <label class="f">Up to${sel("max",[3,5,8],v=>v+" rounds")}</label>
+      <label class="f">Changes per round${sel("swaps",[2,3,5],v=>"up to "+v)}</label>
+      ${busy==="tune"?`<button type="button" class="btn" data-ws="cancel">Stop after this game</button>`:`<button type="button" class="btn primary" data-ws="tune" ${busy||!sample?"disabled":""}>Tune until it wins</button>`}
+    </div>
+    <div class="small muted">In a 4-player pod a fair share is 25%. Each round plays the games against the opponents above; if the deck falls short of the target, Claude makes the swaps it thinks are best (1-for-1, aimed at what went wrong and your plan, within your budget and bracket settings) and plays again. Cut cards go back to your general collection. This can take up to ${o.per*o.max} games (about a minute each), so keep the page open.</div>`;
+  if(busy==="tune") return form+`<div class="progress"><span class="dot"></span> ${esc(WSPROG[loc]||"Starting…")}</div>`+(t?wsTuneResult(loc,t,true):"");
+  return form+(t?wsTuneResult(loc,t,false):"");
+}
+function wsTuneResult(loc,t,running){
+  const R=t.rounds||[]; if(!R.length) return "";
+  const pctTxt=v=>v==null?"—":Math.round(v*100)+"%";
+  let best=R.reduce((b,r,i)=>r.rate!=null&&(b<0||r.rate>R[b].rate||(r.rate===R[b].rate&&r.avgPlace<R[b].avgPlace))?i:b,-1);
+  const last=R.filter(r=>r.rate!=null).pop();
+  if(best>=0&&last&&R[best]!==last&&!(R[best].rate>last.rate||(R[best].rate===last.rate&&R[best].avgPlace<last.avgPlace-0.25))) best=R.indexOf(last);   // only call an earlier round "best" when it really did better
+  const all=R.flatMap(r=>r.changes.map(c=>Object.assign({round:r.n},c)));
+  const head=running?"":t.status==="reached"?`<div class="okbox small"><b>Target reached.</b> ${R[R.length-1].wins} of ${R[R.length-1].games.length} games won in round ${R.length} (${pctTxt(R[R.length-1].rate)}, target ${pctTxt(t.target)}).</div>`
+    : t.status==="limit"?`<div class="warnbox small"><b>Didn't reach ${pctTxt(t.target)} in ${R.length} rounds.</b> ${best!==R.length-1?`Round ${best+1} did best (${pctTxt(R[best].rate)}); you can go back to that version below.`:`Best: ${pctTxt(R[best].rate)}.`} The plan or the table's bracket may need a bigger rethink than a few swaps.</div>`
+    : t.status==="stuck"?`<div class="warnbox small"><b>Stopped after round ${R.length}:</b> Claude found no more swaps that pass the checks (colors, budget, bracket, ownership settings). Loosen those in Change suggestions to let it go further.</div>`
+    : t.status==="error"?`<div class="err small">Stopped: ${esc(t.err||"something went wrong")}</div>`
+    : `<div class="note small">Stopped after round ${R.length}.</div>`;
+  const rows=R.map((r,i)=>`<tr><td>Round ${r.n}${i===best&&best!==R.length-1?' <span class="tag own">best</span>':""}</td><td>${r.wins!=null?`${r.wins}–${r.games.length-r.wins}`:"…"}</td><td>${pctTxt(r.rate)}</td><td>${r.avgPlace!=null?r.avgPlace.toFixed(1):"—"}</td><td>${r.changes.length?r.changes.length+" swap"+(r.changes.length>1?"s":""):i===R.length-1?"—":"none"}</td></tr>`).join("");
+  const chg=all.length?`<div><span class="eyebrow">Every change Claude made (${all.length})</span><ol class="ws-chg">${all.map(c=>`<li><span class="muted small">After round ${c.round}</span> <span class="p">+ ${esc(c.add)}</span> <span class="m">− ${esc(c.cut)}</span>${c.role?` <span class="tag">${esc(c.role)}</span>`:""}${c.why?`<div class="small muted">${esc(c.why)}</div>`:""}</li>`).join("")}</ol></div>`:'<p class="small muted">No changes made yet.</p>';
+  const btns=running||!all.length?"":`<div class="row ws-row"><button type="button" class="btn" data-wsrestore="start">Undo all changes</button>${best>=0&&best!==R.length-1?`<button type="button" class="btn" data-wsrestore="${best}">Go back to round ${best+1}'s version (${pctTxt(R[best].rate)})</button>`:""}<span class="small muted">Started ${ago(t.at)}.</span></div>`;
+  return `${head}<table class="ws-prog"><thead><tr><th>Round</th><th>Record</th><th>Win rate</th><th>Avg place</th><th>Changes after</th></tr></thead><tbody>${rows}</tbody></table>${chg}${btns}`;
+}
+
 // ---- 6. where it falls flat ----
 function wsReport(loc){
   const ws=wsOf(loc), run=(ws.runs||[])[0], real=ws.games||[];
@@ -2527,9 +2627,10 @@ function wsPanel(loc){
     ${step(1,"Where it falls short, and the plan",goalUi)}
     ${step(2,"Claude plays it against three opponents",simUi)}
     ${step(3,"Where it falls flat, and the fix",reportUi)}
-    ${step(4,"Does every card serve the plan?",planUi,`<button type="button" class="btn small ${p&&!pstale?"":"primary"}" data-ws="plan" ${busy||!sample?"disabled":""}>${p?"Check again":"Check the deck"}</button>`)}
-    ${step(5,"Odds from 3,000 shuffles",oddsUi)}
-    ${step(6,"Your progress",progUi)}
+    ${step(4,"Let Claude tune it until it wins",wsTunePanel(loc))}
+    ${step(5,"Does every card serve the plan?",planUi,`<button type="button" class="btn small ${p&&!pstale?"":"primary"}" data-ws="plan" ${busy||!sample?"disabled":""}>${p?"Check again":"Check the deck"}</button>`)}
+    ${step(6,"Odds from 3,000 shuffles",oddsUi)}
+    ${step(7,"Your progress",progUi)}
   </div>`;
 }
 function wsSaveGoal(loc){
@@ -2546,6 +2647,7 @@ function wsLogGame(loc){
 function wsClick(e,loc){
   const t=e.target.closest("[data-wsj-tag]"); if(t){ const s=wsDraft(loc).j.tags, k=t.dataset.wsjTag; s.has(k)?s.delete(k):s.add(k); renderDecks(); return true; }
   const del=e.target.closest("[data-wsdel]"); if(del){ const games=(wsOf(loc).games||[]).slice(); games.splice(Number(del.dataset.wsdel),1); setWs(loc,{games}); renderDecks(); return true; }
+  const rs=e.target.closest("[data-wsrestore]"); if(rs){ const t=wsOf(loc).tune; if(!t) return true; const v=rs.dataset.wsrestore; if(v==="start") wsRestore(loc,t.start,"how it was before tuning"); else { const r=t.rounds[Number(v)]; if(r) wsRestore(loc,r.deck,`round ${r.n}'s version`); } return true; }
   const pd=e.target.closest("[data-wspoddel]"); if(pd){ wsDelPod(pd.dataset.wspoddel); return true; }
   const b=e.target.closest("[data-ws]"); if(!b) return false; const a=b.dataset.ws;
   if(a==="podToggle"){ const D=wsDraft(loc); setTimeout(()=>{ const d=$("deckDetail").querySelector(".ws-pod"); D.podOpen=!!(d&&d.open); },0); return true; }
@@ -2557,6 +2659,7 @@ function wsClick(e,loc){
   else if(a==="sim") wsRun(loc,Number(wsDraft(loc).n||3));
   else if(a==="cancel"){ if(WSCTL[loc]) WSCTL[loc].abort(); }
   else if(a==="fix") wsFix(loc);
+  else if(a==="tune") wsTune(loc,wsDraft(loc).tune);
   else if(a==="podAdd") wsAddPod(loc);
   return true;
 }
@@ -2565,6 +2668,7 @@ function wsInput(e,loc){
   if(ds.wsg){ D.goal=D.goal||Object.assign({text:"",short:"",winTurn:"",bracket:""},wsOf(loc).goal||{}); D.goal[ds.wsg]=el.value; return true; }
   if(ds.wsj){ D.j[ds.wsj]=el.value; return true; }
   if(ds.wsp){ D.pod[ds.wsp]=el.value; return true; }
+  if(ds.wst){ D.tune=Object.assign({},D.tune||{}); D.tune[ds.wst]=Number(el.value); if(e.type==="change") renderDecks(); return true; }
   if(ds.wsN!=null){ D.n=Number(el.value)||3; if(e.type==="change") renderDecks(); return true; }
   if(ds.wsopp!=null&&e.type==="change"){ const o=wsOpps(loc).slice(); o[Number(ds.wsopp)]=el.value; setWs(loc,{opps:o}); renderDecks(); return true; }
   return false;
