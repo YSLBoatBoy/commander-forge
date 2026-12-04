@@ -630,7 +630,7 @@ test("workshop: plan, real games, odds, simulated pods, report and targeted fixe
   T.collAddMany([{ n: "Opt", q: 1 }, { n: "Island", q: 60 }], "add", "Friend Deck");
 
   // 1. the plan
-  const D = T.wsDraft("Lathril"); D.goal = { text: "Go wide with elves, win with Craterhoof", winTurn: "7", bracket: "3" };
+  const D = T.wsDraft("Lathril"); D.goal = { text: "Go wide with elves, win with Craterhoof", short: "I run out of cards by turn 6", winTurn: "7", bracket: "3" };
   T.wsSaveGoal("Lathril");
   assert.equal(T.wsOf("Lathril").goal.text, "Go wide with elves, win with Craterhoof"); assert.equal(T.wsOf("Lathril").goal.winTurn, 7);
   // default opponents follow the table's bracket
@@ -667,7 +667,7 @@ test("workshop: plan, real games, odds, simulated pods, report and targeted fixe
   // 5. simulated games: the draw order is fixed by the app and passed to the AI
   prompts = [];
   await T.wsRun("Lathril", 2);
-  assert.equal(prompts.length, 2); assert.match(prompts[0], /Library from the top, in order: 1\. /); assert.match(prompts[0], /Teysa Karlov/);
+  assert.equal(prompts.length, 2); assert.match(prompts[0], /Library from the top, in order: 1\. /); assert.match(prompts[0], /I run out of cards by turn 6/); assert.match(prompts[0], /Teysa Karlov/);
   const run = T.wsOf("Lathril").runs[0];
   assert.equal(run.games.length, 2); assert.equal(run.games[0].place, 3);
   assert.deepEqual(plain(run.games[0].fellShort.map((f) => f.tag)), ["ran_out_of_cards"], "unknown tags dropped");
@@ -681,11 +681,13 @@ test("workshop: plan, real games, odds, simulated pods, report and targeted fixe
   prompts = [];
   fake.json = async (p) => { prompts.push(p); return { summary: "More draw.", howToPlay: ["x"], swaps: [{ add: "Harmonize", cut: "Dud Card", why: "draw" }] }; };
   await T.wsFix("Lathril");
-  assert.match(prompts[0], /WORKSHOP FINDINGS/); assert.match(prompts[0], /PLAYER'S PLAN FOR THIS DECK/); assert.match(prompts[0], /Ran out of cards/);
+  assert.match(prompts[0], /WORKSHOP FINDINGS/); assert.match(prompts[0], /In the player's own words/); assert.match(prompts[0], /PLAYER'S PLAN FOR THIS DECK/); assert.match(prompts[0], /Ran out of cards/);
   assert.equal(T.DECKMETA.Lathril.sugg.focus, true);
 
   // the panel renders every step
   T.OPENDECKV = "Lathril"; T.WSOPEN.Lathril = true; T.renderDeckDetail();
   const html = els.deckDetail.innerHTML;
-  ["Your plan for this deck", "Your real games", "Does the deck do the plan?", "Odds from 3,000 shuffles", "Play it against three opponents", "Where it falls flat", "Your progress", "Mike&#39;s goblins"].forEach((t) => assert.ok(html.includes(t) || html.includes(t.replace("'", "&#39;")), t));
+  assert.ok(html.indexOf("Claude plays it") < html.indexOf("Does every card serve"), "simulation comes before the plan check");
+  assert.ok(!html.includes("Log this game"), "no real-games log");
+  ["Where it falls short, and the plan", "Claude plays it against three opponents", "Where it falls flat, and the fix", "Does every card serve the plan?", "Odds from 3,000 shuffles", "Your progress", "Mike&#39;s goblins"].forEach((t) => assert.ok(html.includes(t) || html.includes(t.replace("'", "&#39;")), t));
 });

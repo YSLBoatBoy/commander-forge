@@ -2192,9 +2192,10 @@ const wsNames = (loc,a,max) => { const f=wsDeckNamer(loc), out=[]; (Array.isArra
 // ---- 1. the goal ----
 function wsGoalText(loc){
   const g=wsOf(loc).goal||{};
-  if(!g.text) return "The player hasn't described a plan; assume the commander's most typical plan.";
-  return `"${g.text}"${g.winTurn?` They want it to be able to win around turn ${g.winTurn}.`:""}`;
+  if(!g.text) return "The player hasn't described a plan; assume the commander's most typical plan."+(g.short?" "+wsShortText(loc):"");
+  return `"${g.text}"${g.winTurn?` They want it to be able to win around turn ${g.winTurn}.`:""}${g.short?" "+wsShortText(loc):""}`;
 }
+const wsShortText = loc => { const t=((wsOf(loc).goal||{}).short||"").trim(); return t?`WHERE THE PLAYER SAYS IT FALLS SHORT IN REAL GAMES: "${t}"`:""; };
 
 // ---- 3. plan check (AI) ----
 async function wsPlanCheck(loc){
@@ -2345,6 +2346,7 @@ HOW TO SIMULATE
 - Opponents play their decks well for this bracket: they develop, attack whoever is the biggest threat, remove real threats, wipe the board when behind, and win if nobody stops them. Don't single out the player unfairly or ignore them unfairly.
 - Opponents' draws are up to you but must be typical for their decks and this bracket.
 - Stop when someone wins, or after round ${g.winTurn&&Number(g.winTurn)>10?Number(g.winTurn)+2:12} (then the result is "timeout" and place reflects who was ahead).
+- If the player described where the deck falls short, watch whether that happens here and say so honestly (it may or may not).
 - Keep each round short: what the player did, then the most important things the opponents did.
 Reply with only one JSON object:
 {"turns":[{"t":1,"me":"max 25 words","opps":"max 30 words"}],"result":"win|loss|timeout","place":<1-4>,"endTurn":<round number>,"winner":"who won and how, max 15 words","fellShort":[{"tag":"${WS_TAG_KEYS.join("|")}","turn":<round>,"what":"max 20 words, naming cards"}],"keyMoment":"one sentence","lesson":"one sentence: the change to the deck most likely to have changed this result","mvp":["up to 3 cards from the player's deck that did the most"],"dead":["cards from the player's deck that sat in hand or did nothing useful"]}`;
@@ -2399,7 +2401,8 @@ function wsReport(loc){
 }
 function wsFocus(loc){
   const R=wsReport(loc); const top=R.ranked.slice(0,3);
-  const lines=[];
+  const lines=[]; const own=((wsOf(loc).goal||{}).short||"").trim();
+  if(own) lines.push(`- In the player's own words, where it falls short: "${own}"`);
   top.forEach(t=>lines.push(`- ${WS_TAGS[t.tag].label}: ${t.sim?`${t.sim} of ${R.run?R.run.games.length:0} simulated games`:""}${t.sim&&t.real?", ":""}${t.real?`${t.real} of the player's real games`:""}${t.examples.length?` (e.g. ${t.examples.slice(0,2).join("; ")})`:""}. Fix: ${WS_TAGS[t.tag].fix}`));
   if(R.dead.length) lines.push(`- Cards that did nothing in several simulated games (good cuts unless they're key to the plan): ${R.dead.map(([n,c])=>`${n} (${c}×)`).join(", ")}`);
   if(R.off.length) lines.push(`- Cards that don't serve the player's plan: ${R.off.map(x=>x.n+(x.why?" ("+x.why+")":"")).join("; ")}`);
@@ -2409,7 +2412,7 @@ function wsFocus(loc){
   return {text:lines.join("\n"),roles,cuts};
 }
 async function wsFix(loc){
-  const f=wsFocus(loc); if(!f.text){ toast("Log a game or run a simulation first, so there's something to fix."); return; }
+  const f=wsFocus(loc); if(!f.text){ toast("Describe where it falls short in step 1 or play the simulated games first, so there's something to fix."); return; }
   await suggestDeck(loc,{focus:f.text,needRoles:f.roles,cutFirst:f.cuts});
   const el=$("deckDetail").querySelector("[data-sugg-panel]"); if(el&&el.scrollIntoView) el.scrollIntoView({behavior:"smooth",block:"start"});
 }
@@ -2418,18 +2421,21 @@ async function wsFix(loc){
 const wpct = v => Math.round(v*100)+"%";
 function wsPanel(loc){
   const ws=wsOf(loc), D=wsDraft(loc), busy=WSBUSY[loc], err=WSERR[loc], g=ws.goal||{}, b=wsTable(loc), sig=deckSig(loc);
-  const goalDraft=D.goal||{text:g.text||"",winTurn:g.winTurn||"",bracket:g.bracket||""};
+  const goalDraft=D.goal||{text:g.text||"",short:g.short||"",winTurn:g.winTurn||"",bracket:g.bracket||""};
   const step=(n,title,body,right)=>`<section class="ws-step"><div class="ws-sh"><span class="ws-n">${n}</span><h5>${title}</h5>${right||""}</div>${body}</section>`;
   // 1 goal
-  const goalUi=`<textarea data-wsg="text" rows="3" maxlength="1200" placeholder="E.g. Make lots of elf tokens early, then win with a huge Lathril activation or a big overrun turn. I don't want infinite combos.">${esc(goalDraft.text)}</textarea>
+  const goalUi=`<label class="f"><b>Where does it fall short?</b> What keeps going wrong when you play it
+    <textarea data-wsg="short" rows="3" maxlength="1200" placeholder="E.g. I run out of cards by turn 6, a board wipe wrecks me, and I can never close the game out.">${esc(goalDraft.short||"")}</textarea></label>
+    <label class="f"><b>How should it work?</b> The plan you want it to play
+    <textarea data-wsg="text" rows="3" maxlength="1200" placeholder="E.g. Make lots of elf tokens early, then win with a huge Lathril activation or a big overrun turn. I don't want infinite combos.">${esc(goalDraft.text)}</textarea></label>
     <div class="row ws-row"><label class="f">Win by about<select data-wsg="winTurn"><option value="">No target</option>${[5,6,7,8,9,10,12].map(t=>`<option value="${t}" ${String(goalDraft.winTurn)===String(t)?"selected":""}>Turn ${t}</option>`).join("")}</select></label>
     <label class="f">My table plays at<select data-wsg="bracket"><option value="">Bracket ${deckBracket(loc).level} (this deck's)</option>${[1,2,3,4,5].map(n=>`<option value="${n}" ${String(goalDraft.bracket)===String(n)?"selected":""}>Bracket ${n} (${esc(BRACKETS[n].name)})</option>`).join("")}</select></label>
-    <button type="button" class="btn ${g.text?"":"primary"}" data-ws="goal">Save plan</button>${g.at?`<span class="muted small">Saved ${ago(g.at)}</span>`:""}</div>`;
+    <button type="button" class="btn ${g.text||g.short?"":"primary"}" data-ws="goal">Save</button>${g.at?`<span class="muted small">Saved ${ago(g.at)}</span>`:""}</div>`;
   // 2 real games
   const J=D.j; const games=ws.games||[];
   const tagBtns=WS_TAG_KEYS.map(t=>`<button type="button" class="chipbtn ${J.tags.has(t)?"on":""}" data-wsj-tag="${t}" aria-pressed="${J.tags.has(t)}">${esc(WS_TAGS[t].label)}</button>`).join("");
   const tally={}; games.forEach(x=>(x.tags||[]).forEach(t=>tally[t]=(tally[t]||0)+1));
-  const realUi=`<div class="small muted">Played it at the table? Log how it went; real games count double in the report.</div>
+  const realUi=false&&`<div class="small muted">Played it at the table? Log how it went; real games count double in the report.</div>
     <div class="row ws-row"><label class="f">Finished<select data-wsj="place">${[["","Pick…"],["1","Won"],["2","2nd"],["3","3rd"],["4","4th / first out"]].map(([v,t])=>`<option value="${v}" ${String(J.place||"")===v?"selected":""}>${t}</option>`).join("")}</select></label>
       <label class="f">Game ended on turn<input type="number" min="1" max="30" data-wsj="turn" value="${esc(J.turn||"")}" style="width:70px"></label></div>
     <div class="small"><b>What went wrong?</b> (pick any)</div><div class="chips">${tagBtns}</div>
@@ -2447,7 +2453,7 @@ function wsPanel(loc){
       <div class="dd-cols">${p.missing.length?`<div><span class="eyebrow">What the plan is missing</span><ul>${p.missing.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}${p.tension.length?`<div><span class="eyebrow">Working against the plan</span><ul>${p.tension.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}</div>
       ${p.pilot.length?`<div><span class="eyebrow">Playing toward the plan</span><ul>${p.pilot.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}
       <div class="note">Checked ${ago(p.at)}.</div>`
-    : `<p class="muted small">${g.text?"The AI tags your key pieces, finishers and off-plan cards, and says what the plan is missing.":"Save your plan in step 1 first; without it the check uses the commander's usual plan."}</p>`;
+    : `<p class="muted small">${g.text?"Claude tags your key pieces, finishers and off-plan cards, and says what the plan is missing.":"Describe the plan in step 1 first; without it the check uses the commander's usual plan."}</p>`;
   // 4 odds
   const o=wsOddsCached(loc);
   const H=WSHAND[loc];
@@ -2461,7 +2467,7 @@ function wsPanel(loc){
       <button type="button" class="btn small" data-ws="hand">${H?"Draw another hand":"Draw a sample hand"}</button></div>`;
   // 5 sims
   const opps=wsOpps(loc), run=(ws.runs||[])[0];
-  const oppUi=`<div class="ws-opps">${opps.map((v,i)=>{ const info=wsOppInfo(v); return `<label class="f">Opponent ${i+1}<select data-wsopp="${i}">${wsOppOptions(loc,v)}</select><span class="small muted">${esc(info?(info.cards.length?`${info.cards.length} cards known`:"the AI plays a typical list")+(info.plan?" · "+info.plan:""):"")}</span></label>`; }).join("")}</div>
+  const oppUi=`<div class="ws-opps">${opps.map((v,i)=>{ const info=wsOppInfo(v); return `<label class="f">Opponent ${i+1}<select data-wsopp="${i}">${wsOppOptions(loc,v)}</select><span class="small muted">${esc(info?(info.cards.length?`${info.cards.length} cards known`:"Claude plays a typical list")+(info.plan?" · "+info.plan:""):"")}</span></label>`; }).join("")}</div>
     <details class="ws-pod"${D.podOpen?" open":""}><summary data-ws="podToggle">Your playgroup's decks (${wsPod().length})</summary>
       <div class="small muted">Add the decks your friends actually play so the simulations face them. A name and commander is enough; paste a decklist (Moxfield, Archidekt or plain "1 Card Name" lines) to make it play their real cards.</div>
       ${wsPod().length?`<ul class="ws-games">${wsPod().map(x=>`<li><b>${esc(x.name)}</b>${x.cmd?` · ${esc(x.cmd)}`:""} <span class="muted small">${x.cards.length?x.cards.length+" cards":"commander only"}${x.plan?" · "+esc(x.plan):""}</span> <button type="button" class="linkish small" data-wspoddel="${esc(x.id)}">Remove</button></li>`).join("")}</ul>`:""}
@@ -2486,10 +2492,10 @@ function wsPanel(loc){
     <div class="note">Your cards are shuffled and drawn by the app, so the AI can't pick lucky draws; it narrates the plays and judges where your deck fell short. Use it to spot patterns, not as an exact rules engine.</div>`;
   // 6 report + fix
   const R=wsReport(loc);
-  const reportUi = !R.run&&!R.real.length ? '<p class="muted small">Log a real game or play simulated games, and the patterns show up here.</p>'
+  const reportUi = !R.run&&!R.real.length ? `<p class="muted small">Play the simulated games in step 2 and the patterns show up here.</p>${g.short?`<div class="row ws-row"><button type="button" class="btn" data-ws="fix" ${DECKBUSY[loc]||!sample?"disabled":""}>Fix what I described</button></div>`:""}`
     : `${R.ranked.length?`<ol class="ws-weak">${R.ranked.slice(0,5).map(t=>`<li><b>${esc(WS_TAGS[t.tag].label)}</b> <span class="muted small">${t.sim?`${t.sim}/${R.run.games.length} sims`:""}${t.sim&&t.real?" · ":""}${t.real?`${t.real} real game${t.real>1?"s":""}`:""}</span><div class="small">${esc(WS_TAGS[t.tag].fix)}</div>${t.examples.length?`<div class="small muted">${esc(t.examples.slice(0,2).join(" · "))}</div>`:""}</li>`).join("")}</ol>`:'<p class="small">No clear weak spots yet. Nice!</p>'}
       <div class="dd-cols">${R.dead.length?`<div><span class="eyebrow">Did nothing in several games</span><div class="tags">${R.dead.map(([n,c])=>`<span class="tag">${esc(n)} ×${c}</span>`).join(" ")}</div></div>`:""}${R.mvp.length?`<div><span class="eyebrow">Pulled their weight</span><div class="tags">${R.mvp.slice(0,6).map(([n,c])=>`<span class="tag own">${esc(n)} ×${c}</span>`).join(" ")}</div></div>`:""}</div>
-      <div class="row ws-row"><button type="button" class="btn primary" data-ws="fix" ${DECKBUSY[loc]||!sample?"disabled":""}>${DECKBUSY[loc]==="sugg"?"Working out fixes…":"Fix these weak spots"}</button><span class="small muted">Picks swaps aimed at these problems (and your plan), checked against colors, budget and bracket. They appear under Change suggestions, ready to tick and make.</span></div>`;
+      <div class="row ws-row"><button type="button" class="btn primary" data-ws="fix" ${DECKBUSY[loc]||!sample?"disabled":""}>${DECKBUSY[loc]==="sugg"?"Working out fixes…":"Fix these weak spots"}</button><span class="small muted">Picks swaps aimed at these problems, what you described and your plan, checked against colors, budget and bracket. They appear under Change suggestions, ready to tick and make.</span></div>`;
   // 7 progress
   const runs=ws.runs||[];
   const progUi = runs.length ? `<table class="ws-prog"><thead><tr><th>When</th><th>Record</th><th>Avg place</th><th>Plan fit</th><th>Biggest problem</th></tr></thead><tbody>${runs.map((r,i)=>{ const w=r.games.filter(x=>x.place===1).length, ap=r.games.reduce((a,x)=>a+x.place,0)/r.games.length; const t={}; r.games.forEach(x=>x.fellShort.forEach(f=>t[f.tag]=(t[f.tag]||0)+1)); const top=Object.entries(t).sort((a,b)=>b[1]-a[1])[0]; const changed=runs[i+1]&&runs[i+1].sig!==r.sig;
@@ -2497,21 +2503,20 @@ function wsPanel(loc){
     : '<p class="muted small">Each simulation run is kept here, so you can see whether your changes move the deck closer to the plan.</p>';
   return `<div class="dd-panel ws" data-ws-panel>
     <div class="dd-ph"><h4>Workshop: ${esc(loc)}</h4><button type="button" class="btn small ghost" data-dact="workshop">Close workshop</button></div>
-    <p class="small muted" style="margin:0">Tell it how the deck should work, log your real games, then test it against three opponents at your table's bracket and fix where it falls flat. Repeat until it plays the way you want.</p>
+    <p class="small muted" style="margin:0">Say where the deck falls short and how it should work, let Claude play it against three opponents at your table's bracket, then fix where it falls flat. Repeat until it plays the way you want.</p>
     ${err?`<div class="err small">${esc(err)}</div>`:""}
-    ${step(1,"Your plan for this deck",goalUi)}
-    ${step(2,"Your real games",realUi)}
-    ${step(3,"Does the deck do the plan?",planUi,`<button type="button" class="btn small ${p&&!pstale?"":"primary"}" data-ws="plan" ${busy||!sample?"disabled":""}>${p?"Check again":"Check the deck"}</button>`)}
-    ${step(4,"Odds from 3,000 shuffles",oddsUi)}
-    ${step(5,"Play it against three opponents",simUi)}
-    ${step(6,"Where it falls flat",reportUi)}
-    ${step(7,"Your progress",progUi)}
+    ${step(1,"Where it falls short, and the plan",goalUi)}
+    ${step(2,"Claude plays it against three opponents",simUi)}
+    ${step(3,"Where it falls flat, and the fix",reportUi)}
+    ${step(4,"Does every card serve the plan?",planUi,`<button type="button" class="btn small ${p&&!pstale?"":"primary"}" data-ws="plan" ${busy||!sample?"disabled":""}>${p?"Check again":"Check the deck"}</button>`)}
+    ${step(5,"Odds from 3,000 shuffles",oddsUi)}
+    ${step(6,"Your progress",progUi)}
   </div>`;
 }
 function wsSaveGoal(loc){
-  const D=wsDraft(loc), cur=wsOf(loc).goal||{}, d=D.goal||{text:cur.text||"",winTurn:cur.winTurn||"",bracket:cur.bracket||""};
-  const goal={text:String(d.text||"").trim().slice(0,1200),winTurn:Number(d.winTurn)||0,bracket:Number(d.bracket)||0,at:Date.now()};
-  setWs(loc,{goal}); D.goal=null; renderDecks(); toast(goal.text?"Plan saved. Check the deck against it in step 3.":"Plan cleared.");
+  const D=wsDraft(loc), cur=wsOf(loc).goal||{}, d=D.goal||{text:cur.text||"",short:cur.short||"",winTurn:cur.winTurn||"",bracket:cur.bracket||""};
+  const goal={text:String(d.text||"").trim().slice(0,1200),short:String(d.short||"").trim().slice(0,1200),winTurn:Number(d.winTurn)||0,bracket:Number(d.bracket)||0,at:Date.now()};
+  setWs(loc,{goal}); D.goal=null; renderDecks(); toast(goal.text||goal.short?"Saved. Now play it against three opponents in step 2.":"Cleared.");
 }
 function wsLogGame(loc){
   const J=wsDraft(loc).j; const place=Number(J.place)||0;
@@ -2538,7 +2543,7 @@ function wsClick(e,loc){
 }
 function wsInput(e,loc){
   const el=e.target, D=wsDraft(loc), ds=el.dataset||{};
-  if(ds.wsg){ D.goal=D.goal||Object.assign({text:"",winTurn:"",bracket:""},wsOf(loc).goal||{}); D.goal[ds.wsg]=el.value; return true; }
+  if(ds.wsg){ D.goal=D.goal||Object.assign({text:"",short:"",winTurn:"",bracket:""},wsOf(loc).goal||{}); D.goal[ds.wsg]=el.value; return true; }
   if(ds.wsj){ D.j[ds.wsj]=el.value; return true; }
   if(ds.wsp){ D.pod[ds.wsp]=el.value; return true; }
   if(ds.wsN!=null){ D.n=Number(el.value)||3; if(e.type==="change") renderDecks(); return true; }
