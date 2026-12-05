@@ -12,7 +12,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 function loadPage({ storage = {} } = {}) {
   let src = fs.readFileSync(path.join(root, "public/js/app.js"), "utf8");
-  const hook = "globalThis.__T={get S(){return S},parseList,rowsToCards,parsePasted,collAddMany,owned,COLL,spent,exportText,deckCount,mainSize,runPlaytest,get PT(){return PT},applyPlaytest,preconsFor,preconText,get PRE(){return PRE},acMatch,parseLoose,pipCount,blockReason,fitBudget,enforceBracket,get CMDS(){return CMDS},describePlans,readPlansAnswer,setSample:(f)=>{sample=f;},loadExample,saveDeck,discardDeck,clearCollection,collSet,deleteLocation,moveLocation,decksList,ownedWhere,uniqueCards,commanderCandidates,deckCommanders,deckColors,deckSig,setMeta,describeDeck,suggestDeck,renameDeck,get DECKMETA(){return DECKMETA},ownedCandidates,checkOwned,useOwned,spinDeck,refine,cardRoles,deckHealth,upgradeCandidates,suggestDeck,set SNAPV(v){SNAP=v;},deckPdf,deckPrintGroups,copyText,collText,loadMetaRemote,set CDB(v){cdb=v;cuid=v?'u1':null;},splitChanges,applyAskChanges,applySwaps,get SWAPOFF(){return SWAPOFF},openDeckInBuilder,deckBracket,typeGroup,askDeck,preconMatches,preconDiff,deckPrecon,get PREDATA(){return PRE},rulesBracket,ownedCommanders,ownedPoolFor,colorGroup,get SPIN(){return SPIN},setLive:(v)=>{LIVE=v;},putCard:(d)=>{CARDDB[key(d.name)]=d;},get DECKERR(){return DECKERR},save,buildsAll,get DIRTY(){return DIRTY},setWs,wsOf,swCompare,wsManaCheck,wsManaFix,wsOppPower,wsStableOrder,setNoBudget,upOpts,wsTune,wsRestore,wsDraft,wsSaveGoal,wsLogGame,wsPlanCheck,wsOdds,wsDeal,wsRun,wsSimDeck,applyDeckChanges,wsPlayGame,wsReport,wsFocus,wsFix,wsPanel,wsOpps,wsOppInfo,wsAddPod,get WSOPEN(){return WSOPEN},get WSERR(){return WSERR},renderDeckDetail,set OPENDECKV(v){OPENDECK=v;}};\n";
+  const hook = "globalThis.__T={get S(){return S},parseList,rowsToCards,parsePasted,collAddMany,owned,COLL,spent,exportText,deckCount,mainSize,runPlaytest,get PT(){return PT},applyPlaytest,preconsFor,preconText,get PRE(){return PRE},acMatch,parseLoose,pipCount,blockReason,fitBudget,enforceBracket,get CMDS(){return CMDS},describePlans,readPlansAnswer,setSample:(f)=>{sample=f;},loadExample,saveDeck,discardDeck,clearCollection,collSet,deleteLocation,moveLocation,decksList,ownedWhere,uniqueCards,commanderCandidates,deckCommanders,deckColors,deckSig,setMeta,describeDeck,suggestDeck,renameDeck,get DECKMETA(){return DECKMETA},ownedCandidates,checkOwned,useOwned,spinDeck,refine,cardRoles,deckHealth,upgradeCandidates,suggestDeck,set SNAPV(v){SNAP=v;},deckPdf,deckPrintGroups,copyText,collText,loadMetaRemote,set CDB(v){cdb=v;cuid=v?'u1':null;},splitChanges,applyAskChanges,applySwaps,get SWAPOFF(){return SWAPOFF},openDeckInBuilder,deckBracket,typeGroup,askDeck,preconMatches,preconDiff,deckPrecon,get PREDATA(){return PRE},rulesBracket,ownedCommanders,ownedPoolFor,colorGroup,get SPIN(){return SPIN},setLive:(v)=>{LIVE=v;},putCard:(d)=>{CARDDB[key(d.name)]=d;},get DECKERR(){return DECKERR},save,buildsAll,get DIRTY(){return DIRTY},setWs,wsOf,swCompare,wsPts,wsWinTally,wsRange,wsManaCheck,wsManaFix,wsOppPower,wsStableOrder,setNoBudget,upOpts,wsTune,wsRestore,wsDraft,wsSaveGoal,wsLogGame,wsPlanCheck,wsOdds,wsDeal,wsRun,wsSimDeck,applyDeckChanges,wsPlayGame,wsReport,wsFocus,wsFix,wsPanel,wsOpps,wsOppInfo,wsAddPod,get WSOPEN(){return WSOPEN},get WSERR(){return WSERR},renderDeckDetail,set OPENDECKV(v){OPENDECK=v;}};\n";
   src = src.replace("// ================= boot =================", hook + "// ================= boot =================");
   const data = {
     cmdData: fs.readFileSync(path.join(root, "public/data/commanders.json"), "utf8"),
@@ -723,13 +723,13 @@ test("workshop: tune until it wins plays rounds, makes swaps, lists them and can
   T.setSample(fake);
   await T.wsTune("Lathril", { target: 0.4, per: 4, max: 5, swaps: 2 });
   const t = T.wsOf("Lathril").tune;
-  assert.equal(t.status, "reached"); assert.equal(t.rounds.length, 2); assert.equal(suggPrompts, 1);
+  assert.equal(t.status, "reached"); assert.equal(t.rounds.length, 3, "round 1, round 2, then a double-check"); assert.equal(t.rounds[2].confirm, true); assert.equal(t.rounds[2].combined, 1); assert.equal(suggPrompts, 1);
   assert.equal(t.rounds[0].wins, 0); assert.equal(t.rounds[1].wins, 4);
   assert.deepEqual(plain(t.rounds[0].changes.map((c) => c.add + ">" + c.cut)), ["Harmonize>Elf Filler 0", "Rishkar's Expertise>Elf Filler 1"], "only the chosen number of swaps");
   const names = T.decksList().length && plain([...T.COLL.values()].filter((v) => v.loc === "Lathril").map((v) => v.n));
   assert.ok(names.includes("Harmonize") && !names.includes("Elf Filler 0"));
   assert.ok([...T.COLL.values()].some((v) => !v.loc && v.n === "Elf Filler 0"), "cut cards go back to the general collection");
-  assert.equal(T.wsOf("Lathril").runs.length, 2, "each round shows up in progress");
+  assert.equal(T.wsOf("Lathril").runs.length, 3, "each round shows up in progress");
   assert.equal(t.rounds[0].games[0].turns, undefined, "tuning record keeps short games");
   T.OPENDECKV = "Lathril"; T.WSOPEN.Lathril = true; T.renderDeckDetail();
   const html = els.deckDetail.innerHTML;
@@ -976,4 +976,23 @@ test("tuning keeps only rounds that helped: a worse round undoes the last change
   assert.equal(t.rounds[1].changes[0].add, "Good Add", "after the rollback it tried something else");
   assert.equal(t.status, "reached"); assert.ok(inDeck("Good Add") && !inDeck("Bad Add") && inDeck("Elf Filler 5"));
   T.SNAPV = null;
+});
+
+test("scoring: unfinished games aren't wins, ranges are honest, typo'd playgroup commanders are found", async () => {
+  const { T, els } = loadPage();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.wsPts({ result: "win", place: 1 }), 3);
+  assert.equal(T.wsPts({ result: "timeout", place: 1 }), 2, "ahead at the limit is not a win");
+  assert.equal(T.wsPts({ result: "loss", place: 3 }), 1);
+  const t = T.wsWinTally([{ result: "win", place: 1 }, { result: "timeout", place: 1 }, { result: "loss", place: 3, winnerName: "Arthur's Kona" }]);
+  assert.equal(t.you, 1); assert.equal(t.unfinished, 1); assert.equal(t.other["Arthur's Kona"], 1);
+  const r = T.wsRange(5, 8); assert.ok(r[0] > 0.25 && r[0] < 0.4 && r[1] > 0.8 && r[1] < 0.9, JSON.stringify(r));
+  // playgroup entry saved with a typo'd commander: the real commander card comes out of the library
+  T.CMDS.push({ n: "Kona, Rescue Beastie", ci: ["G"] });
+  T.DECKMETA.__pod = { decks: [{ id: "k1", name: "Arthur's Kona", cmd: "Kona, Rescue Beasties", cards: ["Kona, Rescue Beastie", "Forest", "Llanowar Elves"], count: 100 }] };
+  const o = T.wsOppInfo("p:k1");
+  assert.equal(o.cmd, "Kona, Rescue Beastie"); assert.ok(!o.cards.includes("Kona, Rescue Beastie"));
+  // a new paste with a typo'd commander gets corrected too
+  const D = T.wsDraft("X"); D.pod = { name: "Typo", cmd: "Kona, Rescue Beasties", list: "1 Kona, Rescue Beastie\n1 Llanowar Elves\n38 Forest" }; T.wsAddPod("X");
+  assert.equal(T.DECKMETA.__pod.decks[1].cmd, "Kona, Rescue Beastie");
 });
