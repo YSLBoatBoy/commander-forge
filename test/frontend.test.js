@@ -12,7 +12,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 function loadPage({ storage = {} } = {}) {
   let src = fs.readFileSync(path.join(root, "public/js/app.js"), "utf8");
-  const hook = "globalThis.__T={get S(){return S},parseList,rowsToCards,parsePasted,collAddMany,owned,COLL,spent,exportText,deckCount,mainSize,runPlaytest,get PT(){return PT},applyPlaytest,preconsFor,preconText,get PRE(){return PRE},acMatch,parseLoose,pipCount,blockReason,fitBudget,enforceBracket,get CMDS(){return CMDS},describePlans,readPlansAnswer,setSample:(f)=>{sample=f;},loadExample,saveDeck,discardDeck,clearCollection,collSet,deleteLocation,moveLocation,decksList,ownedWhere,uniqueCards,commanderCandidates,deckCommanders,deckColors,deckSig,setMeta,describeDeck,suggestDeck,renameDeck,get DECKMETA(){return DECKMETA},ownedCandidates,checkOwned,useOwned,spinDeck,refine,cardRoles,deckHealth,upgradeCandidates,suggestDeck,set SNAPV(v){SNAP=v;},deckPdf,deckPrintGroups,copyText,collText,loadMetaRemote,set CDB(v){cdb=v;cuid=v?'u1':null;},splitChanges,applyAskChanges,applySwaps,get SWAPOFF(){return SWAPOFF},openDeckInBuilder,deckBracket,typeGroup,askDeck,preconMatches,preconDiff,deckPrecon,get PREDATA(){return PRE},rulesBracket,ownedCommanders,ownedPoolFor,colorGroup,get SPIN(){return SPIN},setLive:(v)=>{LIVE=v;},putCard:(d)=>{CARDDB[key(d.name)]=d;},get DECKERR(){return DECKERR},save,buildsAll,get DIRTY(){return DIRTY},setWs,wsOf,swCompare,setNoBudget,upOpts,wsTune,wsRestore,wsDraft,wsSaveGoal,wsLogGame,wsPlanCheck,wsOdds,wsDeal,wsRun,wsReport,wsFocus,wsFix,wsPanel,wsOpps,wsOppInfo,wsAddPod,get WSOPEN(){return WSOPEN},get WSERR(){return WSERR},renderDeckDetail,set OPENDECKV(v){OPENDECK=v;}};\n";
+  const hook = "globalThis.__T={get S(){return S},parseList,rowsToCards,parsePasted,collAddMany,owned,COLL,spent,exportText,deckCount,mainSize,runPlaytest,get PT(){return PT},applyPlaytest,preconsFor,preconText,get PRE(){return PRE},acMatch,parseLoose,pipCount,blockReason,fitBudget,enforceBracket,get CMDS(){return CMDS},describePlans,readPlansAnswer,setSample:(f)=>{sample=f;},loadExample,saveDeck,discardDeck,clearCollection,collSet,deleteLocation,moveLocation,decksList,ownedWhere,uniqueCards,commanderCandidates,deckCommanders,deckColors,deckSig,setMeta,describeDeck,suggestDeck,renameDeck,get DECKMETA(){return DECKMETA},ownedCandidates,checkOwned,useOwned,spinDeck,refine,cardRoles,deckHealth,upgradeCandidates,suggestDeck,set SNAPV(v){SNAP=v;},deckPdf,deckPrintGroups,copyText,collText,loadMetaRemote,set CDB(v){cdb=v;cuid=v?'u1':null;},splitChanges,applyAskChanges,applySwaps,get SWAPOFF(){return SWAPOFF},openDeckInBuilder,deckBracket,typeGroup,askDeck,preconMatches,preconDiff,deckPrecon,get PREDATA(){return PRE},rulesBracket,ownedCommanders,ownedPoolFor,colorGroup,get SPIN(){return SPIN},setLive:(v)=>{LIVE=v;},putCard:(d)=>{CARDDB[key(d.name)]=d;},get DECKERR(){return DECKERR},save,buildsAll,get DIRTY(){return DIRTY},setWs,wsOf,swCompare,wsManaCheck,wsManaFix,wsOppPower,wsStableOrder,setNoBudget,upOpts,wsTune,wsRestore,wsDraft,wsSaveGoal,wsLogGame,wsPlanCheck,wsOdds,wsDeal,wsRun,wsSimDeck,applyDeckChanges,wsPlayGame,wsReport,wsFocus,wsFix,wsPanel,wsOpps,wsOppInfo,wsAddPod,get WSOPEN(){return WSOPEN},get WSERR(){return WSERR},renderDeckDetail,set OPENDECKV(v){OPENDECK=v;}};\n";
   src = src.replace("// ================= boot =================", hook + "// ================= boot =================");
   const data = {
     cmdData: fs.readFileSync(path.join(root, "public/data/commanders.json"), "utf8"),
@@ -733,7 +733,7 @@ test("workshop: tune until it wins plays rounds, makes swaps, lists them and can
   assert.equal(t.rounds[0].games[0].turns, undefined, "tuning record keeps short games");
   T.OPENDECKV = "Lathril"; T.WSOPEN.Lathril = true; T.renderDeckDetail();
   const html = els.deckDetail.innerHTML;
-  assert.ok(html.includes("Target reached") && html.includes("Every change Claude made (2)") && html.includes("Undo all changes"));
+  assert.ok(html.includes("Target reached") && html.includes("Every change Claude tried (2; 2 kept)") && html.includes("Undo all changes"));
   T.wsRestore("Lathril", t.start, "before");
   const after = plain([...T.COLL.values()].filter((v) => v.loc === "Lathril").map((v) => v.n));
   assert.ok(after.includes("Elf Filler 0") && !after.includes("Harmonize"), "undo all puts the deck back");
@@ -902,5 +902,78 @@ test("tune: a lackluster gameplan gets changed to a stronger theme, swaps follow
   assert.ok(html.includes("Gameplan changed after round 1") && html.includes("Undo all changes and the plan") && html.includes("any way it takes"));
   T.wsRestore("Lathril", t.start, "before"); T.setWs("Lathril", { goal: t.goalStart });
   assert.equal(T.wsOf("Lathril").goal.text, "Mill everyone with elves");
+  T.SNAPV = null;
+});
+
+test("fair sims: same seed = same games, swapped cards take the cut card's slot, opponents' real decks are shuffled too", async () => {
+  const { T } = loadPage();
+  await new Promise((r) => setImmediate(r));
+  const put = (name, extra = {}) => T.putCard({ name, type: "Creature — Elf", text: "Elf things.", mv: 2, ci: ["G"], legal: "legal", mana: "{1}{G}", usd: 1, ...extra });
+  put("Lathril, Blade of the Elves", { ci: ["B", "G"], mv: 4, type: "Legendary Creature — Elf" });
+  const fillers = Array.from({ length: 60 }, (_, i) => "Elf Filler " + i); fillers.forEach((n) => put(n)); put("New Card");
+  T.collAddMany([{ n: "Lathril, Blade of the Elves", q: 1 }, { n: "Forest", q: 39 }].concat(fillers.map((n) => ({ n, q: 1 }))), "add", "Lathril");
+  T.setMeta("Lathril", { commanders: ["Lathril, Blade of the Elves"] });
+  const base = T.wsStableOrder(T.wsSimDeck("Lathril")).map((x) => x.n);
+  const a = T.wsDeal("Lathril", 12345, base), b = T.wsDeal("Lathril", 12345, base);
+  assert.deepEqual(plain(a.hand), plain(b.hand)); assert.deepEqual(plain(a.lib), plain(b.lib)); assert.equal(a.seat, b.seat);
+  // swap one card: every other card stays where it was
+  const victim = a.lib[3]; T.applyDeckChanges("Lathril", [victim], ["New Card"], true);
+  const c = T.wsDeal("Lathril", 12345, base);
+  if (!/Forest/.test(victim)) { assert.equal(c.lib[3], "New Card"); assert.deepEqual(plain(c.lib.filter((_, i) => i !== 3)), plain(a.lib.filter((_, i) => i !== 3))); }
+  // an opponent with a known list gets its own fixed shuffle in the prompt; the prompt is neutral
+  T.collAddMany([{ n: "Island", q: 30 }, { n: "Opt", q: 1 }].concat(Array.from({ length: 30 }, (_, i) => ({ n: "Blue Card " + i, q: 1 }))), "add", "Friend");
+  let prompt = ""; const fake = () => Promise.resolve({ text: "" }); fake.json = async (p) => { prompt = p; return { turns: [{ t: 1, me: "x", opps: "y" }], result: "loss", place: 2, fellShort: [] }; }; T.setSample(fake);
+  await T.wsPlayGame("Lathril", a, [T.wsOppInfo("d:Friend"), T.wsOppInfo("a:tokens"), T.wsOppInfo("a:control")], 1);
+  assert.match(prompt, /neutral judge/); assert.doesNotMatch(prompt, /not an optimist/);
+  assert.match(prompt, /Friend — commander[\s\S]*Their cards, shuffled by the app: opening hand/);
+  assert.match(prompt, /Go-wide tokens[\s\S]*typical, average draws/);
+});
+
+test("mana check finds short colors and swaps basics toward them", async () => {
+  const { T } = loadPage();
+  await new Promise((r) => setImmediate(r));
+  T.putCard({ name: "Caesar, Legion's Emperor", type: "Legendary Creature — Human Soldier", text: "x", mv: 4, ci: ["R", "W", "B"], legal: "legal", mana: "{1}{R}{W}{B}" });
+  const spells = [];
+  for (let i = 0; i < 20; i++) { T.putCard({ name: "Red Spell " + i, type: "Instant", text: "x", mv: 2, ci: ["R"], legal: "legal", mana: "{1}{R}" }); spells.push({ n: "Red Spell " + i, q: 1 }); }
+  for (let i = 0; i < 20; i++) { T.putCard({ name: "White Spell " + i, type: "Instant", text: "x", mv: 2, ci: ["W"], legal: "legal", mana: "{1}{W}" }); spells.push({ n: "White Spell " + i, q: 1 }); }
+  for (let i = 0; i < 20; i++) { T.putCard({ name: "Black Spell " + i, type: "Instant", text: "x", mv: 2, ci: ["B"], legal: "legal", mana: "{1}{B}" }); spells.push({ n: "Black Spell " + i, q: 1 }); }
+  T.putCard({ name: "Battlefield Forge", type: "Land", text: "{T}: Add {C}.\n{T}: Add {R} or {W}. Battlefield Forge deals 1 damage to you.", mv: 0, ci: ["R", "W"], legal: "legal", mana: "" });
+  T.putCard({ name: "Arid Mesa", type: "Land", text: "{T}, Pay 1 life, Sacrifice Arid Mesa: Search your library for a Mountain or Plains card, put it onto the battlefield, then shuffle.", mv: 0, ci: [], legal: "legal", mana: "" });
+  T.collAddMany([{ n: "Caesar, Legion's Emperor", q: 1 }, { n: "Plains", q: 22 }, { n: "Swamp", q: 13 }, { n: "Battlefield Forge", q: 1 }, { n: "Arid Mesa", q: 1 }].concat(spells), "add", "Caeser");
+  T.setMeta("Caeser", { commanders: ["Caesar, Legion's Emperor"] });
+  const m = T.wsManaCheck("Caeser");
+  assert.equal(m.src.R, 2, "Forge + Mesa"); assert.equal(m.src.W, 24); assert.equal(m.src.B, 13);
+  assert.deepEqual(plain(m.short), ["R"]);
+  const fix = T.wsManaFix("Caeser");
+  assert.deepEqual(plain(fix.map((x) => x.cut + ">" + x.add)), ["Plains>Mountain", "Plains>Mountain"]);
+  assert.match(fix[0].why, /red sources/);
+  assert.equal(T.wsOppPower({ cards: ["Ancient Tomb", "Smothering Tithe", "Sol Ring"] }).level, 3);
+  assert.equal(T.wsOppPower({ cards: ["Ancient Tomb", "Smothering Tithe", "Rhystic Study", "Demonic Tutor"] }).level, 4);
+});
+
+test("tuning keeps only rounds that helped: a worse round undoes the last changes and never re-adds them", async () => {
+  const { T } = loadPage();
+  await new Promise((r) => setImmediate(r));
+  const put = (name, extra = {}) => T.putCard({ name, type: "Creature — Elf", text: "Elf things.", mv: 2, ci: ["G"], legal: "legal", mana: "{1}{G}", usd: 1, ...extra });
+  put("Lathril, Blade of the Elves", { ci: ["B", "G"], mv: 4, type: "Legendary Creature — Elf" });
+  const fillers = Array.from({ length: 60 }, (_, i) => "Elf Filler " + i); fillers.forEach((n) => put(n));
+  ["Bad Add", "Good Add"].forEach((n) => put(n));
+  T.collAddMany([{ n: "Lathril, Blade of the Elves", q: 1 }, { n: "Forest", q: 39 }].concat(fillers.map((n) => ({ n, q: 1 }))), "add", "Lathril");
+  T.setMeta("Lathril", { commanders: ["Lathril, Blade of the Elves"] });
+  T.SNAPV = { at: Date.now(), combos: {}, edh: { "lathril-blade-of-the-elves": { numDecks: 1000, pool: [{ n: "Bad Add", inc: 40, syn: 30 }, { n: "Good Add", inc: 39, syn: 29 }].concat(fillers.map((n, i) => ({ n, inc: 5 + (i % 9), syn: i % 7 }))) } } };
+  const inDeck = (n) => [...T.COLL.values()].some((v) => v.loc === "Lathril" && v.n === n);
+  let round = 0, games = 0, suggests = [];
+  const fake = () => Promise.resolve({ text: "" });
+  fake.json = async (p) => {
+    if (/simulating one 4-player/.test(p)) { games++; const place = inDeck("Bad Add") ? 4 : inDeck("Good Add") ? 1 : 3; return { turns: [{ t: 1, me: "x", opps: "y" }], result: place === 1 ? "win" : "loss", place, fellShort: [], lesson: "" }; }
+    suggests.push(p); return { summary: "s", howToPlay: [], swaps: [{ add: "Bad Add", cut: "Elf Filler 5", why: "x" }, { add: "Good Add", cut: "Elf Filler 6", why: "y" }] };
+  };
+  T.setSample(fake);
+  await T.wsTune("Lathril", { target: 0.5, per: 2, max: 4, swaps: 1 });
+  const t = T.wsOf("Lathril").tune;
+  assert.equal(t.rounds[1].worse, true, "round 2 (with Bad Add) did worse");
+  assert.equal(t.rounds[0].changes[0].rolledBack, true);
+  assert.equal(t.rounds[1].changes[0].add, "Good Add", "after the rollback it tried something else");
+  assert.equal(t.status, "reached"); assert.ok(inDeck("Good Add") && !inDeck("Bad Add") && inDeck("Elf Filler 5"));
   T.SNAPV = null;
 });

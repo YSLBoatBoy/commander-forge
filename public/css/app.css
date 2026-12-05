@@ -533,3 +533,6 @@ aside{position:sticky;top:calc(12px + env(safe-area-inset-top,0px));display:grid
 .ws-anyway{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px dashed var(--accent);border-radius:var(--r);padding:8px 12px}
 .ws-anyway .small{flex:1;min-width:220px}
 .ws-pivot{border-left:3px solid var(--accent);padding:4px 10px;display:grid;gap:3px;margin:6px 0}
+.warn-t{color:var(--warn)}
+.ws-chg li.rb .p,.ws-chg li.rb .m{text-decoration:line-through;opacity:.6}
+.ws-mana .warn-t{font-weight:600}
