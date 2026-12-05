@@ -536,3 +536,16 @@ aside{position:sticky;top:calc(12px + env(safe-area-inset-top,0px));display:grid
 .warn-t{color:var(--warn)}
 .ws-chg li.rb .p,.ws-chg li.rb .m{text-decoration:line-through;opacity:.6}
 .ws-mana .warn-t{font-weight:600}
+/* ---- deck checkup ---- */
+.ck-head{display:flex;gap:12px;align-items:center}
+.ck-score{font:700 1.4rem var(--f-mono);border-radius:var(--r);padding:6px 12px;flex:none;background:var(--warn-soft);color:var(--warn)}
+.ck-score.ok{background:var(--ok-soft);color:var(--ok)} .ck-score.bad{background:var(--bad-soft);color:var(--bad)} .ck-score.todo{background:var(--bg);color:var(--muted)}
+.ck-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.ck{display:flex;gap:10px;align-items:center;border:1px solid var(--line);border-radius:var(--r);padding:8px 10px;background:var(--bg)}
+.ck-b{flex:1;min-width:0}
+.ck-i{width:24px;height:24px;border-radius:99px;display:grid;place-items:center;font-weight:700;flex:none;font-size:.8rem}
+.ck.ok .ck-i{background:var(--ok-soft);color:var(--ok)} .ck.warn .ck-i{background:var(--warn-soft);color:var(--warn)} .ck.bad .ck-i{background:var(--bad-soft);color:var(--bad)} .ck.todo .ck-i{background:var(--line);color:var(--muted)}
+.ck.bad{border-left:3px solid var(--bad)} .ck.warn{border-left:3px solid var(--warn)}
+.ck-badge{font:600 .72rem var(--f-mono);background:var(--warn-soft);color:var(--warn);border-radius:99px;padding:1px 7px;margin-left:4px}
+.gn .ck{background:transparent}
+@media (max-width:640px){ .ck{flex-wrap:wrap} .ck .btn{margin-left:34px} }

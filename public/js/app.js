@@ -2097,7 +2097,8 @@ function renderDeckDetail(){
       <div class="swbtns">${x.add||x.cut?`<button type="button" class="linkish small" data-swcmp="${i}" aria-expanded="${!SWCMP.has(loc+"|"+i)}">${!SWCMP.has(loc+"|"+i)?"Hide card text":"Compare card text"}</button>`:""}${x.done?"":`${x.cut?`<button type="button" class="linkish small" data-lock="${esc(x.cut)}">Never cut ${esc(x.cut)}</button>`:""}${x.add?`<button type="button" class="linkish small" data-noadd="${esc(x.add)}">Not interested in ${esc(x.add)}</button>`:""}`}</div></span></label>${!SWCMP.has(loc+"|"+i)?swCompare(x):""}</li>`; };
   if(sg&&sg.swaps.length){ const miss=sg.swaps.flatMap((x,i)=>SWCMP.has(loc+"|"+i)?[]:[x.add,x.cut]).filter(n=>n&&!CARDDB[key(n)]&&!SWCMP_LOOK.has(key(n))); if(miss.length) setTimeout(()=>swLookup(miss),0); }
   const todo=sg?sg.swaps.map((x,i)=>i).filter(i=>!sg.swaps[i].done&&!off.has(i)):[];
-  const applyUi = sg&&sg.swaps.some(x=>!x.done) ? `<div class="row sw-apply"><button type="button" class="btn primary" data-dact="applysw" ${todo.length?"":"disabled"}>${todo.length?`Make ${todo.length===1?"this change":"these "+todo.length+" changes"}`:"Pick changes to make"}</button><label class="small"><input type="checkbox" data-swback ${SWAPBACK.v?"checked":""}> Put cut cards back in my general collection</label></div>` : "";
+  const tn=(WSD[loc]&&WSD[loc].trialN)||6;
+  const applyUi = (sg&&sg.swaps.some(x=>!x.done) ? `<div class="row sw-apply"><button type="button" class="btn primary" data-dact="trialsw" ${todo.length&&!WSBUSY[loc]&&sample?"":"disabled"}>Test first, keep if better</button><label class="small">Games each way <select data-trialn>${[4,6,8].map(n=>`<option ${n===tn?"selected":""}>${n}</option>`).join("")}</select></label><button type="button" class="btn" data-dact="applysw" ${todo.length?"":"disabled"}>${todo.length?`Just make ${todo.length===1?"this change":"these "+todo.length+" changes"}`:"Pick changes to make"}</button><label class="small"><input type="checkbox" data-swback ${SWAPBACK.v?"checked":""}> Put cut cards back in my general collection</label></div><div class="small muted">Test first plays the same shuffled games with your list and with the ticked changes (about a minute a game), and keeps the changes only if the deck does better.</div>` : "")+wsTrialUi(loc);
   const suggHtml = busy==="sugg" ? '<div class="progress"><span class="dot"></span> Working out how to pilot it and what to change…</div>'
     : sg ? `${sstale?'<div class="warnbox small">The deck changed since these suggestions were made.</div>':""}
       ${sg.focus?'<div class="tag info">Aimed at the Workshop findings</div>':""}
@@ -2117,7 +2118,7 @@ function renderDeckDetail(){
     <div class="bkline small">${bracketBadge(bk)} <span><b>Bracket ${bk.level} (${esc(bk.name)}).</b> ${bk.why.length?esc(bk.why.join("; "))+".":bk.ai?"":"No Game Changers, mass land denial, extra turns or two-card combos, so the rules allow bracket 1 or 2."}${bk.ai?` The AI write-up estimates bracket ${bk.ai}${bk.ai>bk.floor&&bk.floor>1?" (stronger than the rules alone show)":""}.`:""}${bk.combosChecked?"":LIVE?(COMBOBUSY[loc]?" Checking Commander Spellbook for combos…":""):" Combos aren't checked without live card data."}</span></div>
     ${err?`<div class="err small">${esc(err.msg)}</div>`:""}
     <div class="row">
-      <button type="button" class="btn primary" data-dact="workshop" aria-expanded="${!!WSOPEN[loc]}">${WSOPEN[loc]?"Close workshop":"Workshop deck"}</button>
+      <button type="button" class="btn primary" data-dact="workshop" aria-expanded="${!!WSOPEN[loc]}">${WSOPEN[loc]?"Close workshop":(()=>{ const n=wsCheckup(loc).toFix; return n?`Workshop &amp; checkup <span class="ck-badge">${n} to fix</span>`:"Workshop &amp; checkup"; })()}</button>
       <button type="button" class="btn" data-dact="playtest">Playtest</button>
       <button type="button" class="btn" data-dact="open">Open in deck builder</button>
       <button type="button" class="btn" data-dact="print">Print decklist (PDF)</button>
@@ -2170,6 +2171,125 @@ async function swLookup(names){
   if(LIVE){ try{ await scryNames(need,null,true); }catch(e){} }
   need.forEach(n=>{ if(!CARDDB[key(n)]) SCRY_MISS.add(key(n)); });
   renderDecks();
+}
+
+// ================= deck checkup =================
+// The "sit down with a deck" flow: exact checks first (no AI), worst first, each with a fix; fixes are
+// tested on the same games before they're kept; then a game-night card. Lives at the top of the Workshop.
+const CK_ORDER=["legal","mana","flow","interaction","curve","plan","consistency","bracket"];
+const CK_LABEL={legal:"Legal deck",mana:"Mana",flow:"Card draw",interaction:"Interaction",curve:"Curve",plan:"Does the plan",consistency:"Consistency",bracket:"Bracket fit"};
+const CK_ANY=/a deck can have any number of cards named|any number of cards named/i;
+function ckStatus(bad,warn){ return bad?"bad":warn?"warn":"ok"; }
+function wsCheckup(loc){
+  const out={}, h=deckHealth(loc), cols=deckColors(loc), cmds=new Set(deckCommanders(loc).map(key));
+  const ents=deckEntries(loc), size=deckCopies(loc);
+  // legal: 100 cards, singleton, color identity, banned
+  const dupes=ents.filter(v=>v.q>1&&!BASIC_NAMES.test(v.n)&&!CK_ANY.test((CARDDB[key(v.n)]||{}).text||"")).map(v=>v.n);
+  const offColor=cols.length?ents.filter(v=>{ const d=CARDDB[key(v.n)]; return d&&Array.isArray(d.ci)&&d.ci.some(c=>!cols.includes(c)); }).map(v=>v.n):[];
+  const banned=ents.filter(v=>{ const d=CARDDB[key(v.n)]; return d&&d.legal&&d.legal!=="legal"; }).map(v=>v.n);
+  const legalIssues=[]; if(size!==100) legalIssues.push(`${size} cards (needs exactly 100 with the commander)`); if(!cmds.size) legalIssues.push("No commander set for this deck");
+  if(dupes.length) legalIssues.push(`More than one copy: ${dupes.join(", ")}`); if(offColor.length) legalIssues.push(`Outside the commander's colors: ${offColor.join(", ")}`); if(banned.length) legalIssues.push(`Not legal in Commander: ${banned.join(", ")}`);
+  out.legal={status:legalIssues.length?"bad":"ok",finding:legalIssues.length?legalIssues[0]:"100 cards, singleton, on color, nothing banned.",detail:legalIssues.slice(1)};
+  // mana: lands, color sources, ramp
+  const L=h.counts.land, mc=wsManaCheck(loc), mf=wsManaFix(loc);
+  const manaBad=L<33||L>42||(mc&&mc.short.some(c=>mc.src[c]<mc.need[c]-3)), manaWarn=L<35||L>40||(mc&&mc.short.length)||h.counts.ramp<8;
+  const manaParts=[`${L} lands`,`${h.counts.ramp} ramp`]; if(mc) manaParts.push("sources "+mc.ci.map(c=>`${c} ${mc.src[c]}${mc.src[c]<mc.need[c]?"/"+mc.need[c]:""}`).join(" "));
+  out.mana={status:ckStatus(manaBad,manaWarn),finding:manaParts.join(" · ")+(mc&&mc.short.length?` — short on ${mc.short.map(c=>COLOR_NAMES[c]).join(" and ")}`:""),detail:[L<35?"Most decks run 36–38 lands (a few less with lots of ramp).":L>40?"More lands than most decks (36–38): you'll flood.":"",h.counts.ramp<8?"Most decks run 9–12 ramp pieces.":""].filter(Boolean),basics:mf,roles:["ramp","land"]};
+  // card draw
+  const dr=h.counts.draw;
+  out.flow={status:ckStatus(dr<6,dr<9),finding:`${dr} card draw sources (most decks run 9–12)`,detail:[],roles:["draw"]};
+  // interaction
+  const rm=h.counts.removal, wp=h.counts.wipe;
+  out.interaction={status:ckStatus(rm<5,rm<7||wp<1),finding:`${rm} removal · ${wp} board wipe${wp===1?"":"s"} (most run 7–10 and 2–4)`,detail:[],roles:["removal","wipe"]};
+  // curve
+  const avg=h.avgMv, top=h.curve[6]||0, cheap=(h.curve[0]||0)+(h.curve[1]||0)+(h.curve[2]||0);
+  out.curve={status:avg==null?"warn":ckStatus(avg>4.1||top>14,avg>3.6||top>10||cheap<10),finding:avg==null?"Card details missing, so the curve can't be measured.":`Average mana value ${avg.toFixed(2)} · ${cheap} cards at 2 or less · ${top} at 6+`,detail:avg>3.6?["Expensive hands stall: swap a few 6+ drops for cheaper cards that do the same job."]:[],roles:[]};
+  // plan fit
+  const ws=wsOf(loc), g=ws.goal||{}, p=ws.plan, fresh=p&&p.sig===deckSig(loc)&&(g.text||"")===(p.goal||"");
+  out.plan=!g.text?{status:"todo",finding:"Describe how this deck should win, so the checks can measure it.",detail:[],action:"goal"}
+    : !p?{status:"todo",finding:"Run the plan check to see which cards serve your plan.",detail:[],action:"plan"}
+    : {status:fresh?ckStatus(p.fit<5,p.fit<8):"todo",finding:`Plan fit ${p.fit}/10${fresh?"":" (deck changed since; check again)"} · ${p.offPlan.length} off-plan card${p.offPlan.length===1?"":"s"}`,detail:p.missing.slice(0,3),action:fresh?null:"plan",cuts:p.offPlan.map(x=>x.n)};
+  // consistency from exact odds
+  const o=wsOddsCached(loc);
+  out.consistency=!o?{status:"warn",finding:"Needs at least 60 cards to measure.",detail:[]}
+    : {status:ckStatus(o.keep7<0.65||o.onCurve<0.35,o.keep7<0.78||o.onCurve<0.5||(o.plan&&o.coreBy5<0.6)),finding:`Keep the first 7 ${Math.round(o.keep7*100)}% · commander on turn ${o.cmv} ${Math.round(o.onCurve*100)}%${o.plan?` · key piece by turn 5 ${Math.round(o.coreBy5*100)}%`:""}`,detail:[],roles:o.keep7<0.78?["land","ramp"]:[]};
+  // bracket vs table
+  const b=deckBracket(loc), table=Number(g.bracket)||0;
+  out.bracket=!table?{status:"ok",finding:`Bracket ${b.level}. Set your table's bracket in step 1 to check the match.`,detail:[]}
+    : {status:b.level>table?"bad":b.level<table-1?"warn":"ok",finding:b.level>table?`Bracket ${b.level}, above your table's ${table}: it may feel unfair to your friends.`:b.level<table-1?`Bracket ${b.level}, well below your table's ${table}: expect to struggle.`:`Bracket ${b.level}, matches your table.`,detail:[]};
+  const rank={bad:0,todo:1,warn:2,ok:3};
+  const list=CK_ORDER.map(id=>Object.assign({id,label:CK_LABEL[id]},out[id])).sort((a,b)=>rank[a.status]-rank[b.status]||CK_ORDER.indexOf(a.id)-CK_ORDER.indexOf(b.id));
+  return {list,good:list.filter(x=>x.status==="ok").length,total:list.length,toFix:list.filter(x=>x.status==="bad"||x.status==="warn").length};
+}
+// "Fix this": basic-land swaps are made directly (with Undo); everything else asks for a few targeted swaps.
+async function wsFixArea(loc,id){
+  const c=wsCheckup(loc).list.find(x=>x.id===id); if(!c) return;
+  if(id==="mana"&&c.basics&&c.basics.length){
+    const r=applyDeckChanges(loc,c.basics.map(x=>x.cut),c.basics.map(x=>x.add),true); renderDecks();
+    toast(`Swapped ${c.basics.length} basic land${c.basics.length>1?"s":""}: ${r.summary}.`,{label:"Undo",fn:()=>{ r.undo(); renderDecks(); }});
+    return;
+  }
+  const focus=`- CHECKUP: ${c.label} needs work: ${c.finding}.${c.detail&&c.detail.length?" "+c.detail.join(" "):""}\n- Aim 3-5 swaps at this one problem; cut the weakest or off-plan cards, never the plan's key pieces.`;
+  await suggestDeck(loc,{focus,needRoles:c.roles||[],cutFirst:c.cuts||((wsOf(loc).plan||{}).offPlan||[]).map(x=>x.n),swapCount:"3-5"});
+  const el=$("deckDetail").querySelector("[data-sugg-panel]"); if(el&&el.scrollIntoView) el.scrollIntoView({behavior:"smooth",block:"start"});
+}
+// Test first: play the same shuffled games with and without the ticked swaps; keep them only if the deck did better.
+async function wsTrial(loc,n){
+  if(needClaude()||WSBUSY[loc]) return;
+  const m=DECKMETA[loc]||{}, sg=m.sugg; if(!sg) return;
+  const off=SWAPOFF[loc]||new Set(); const pick=sg.swaps.map((x,i)=>i).filter(i=>!sg.swaps[i].done&&!off.has(i)&&sg.swaps[i].add&&sg.swaps[i].cut); if(!pick.length){ toast("Tick at least one swap to test."); return; }
+  if(deckCopies(loc)<60){ toast("Add at least 60 cards to the deck before testing."); return; }
+  WSBUSY[loc]="trial"; delete WSERR[loc]; const ctl=WSCTL[loc]=new AbortController();
+  const seed0=Math.floor(Math.random()*1e9), base=wsStableOrder(wsSimDeck(loc)).map(x=>x.n), before=[], after=[];
+  let r=null, kept=false;
+  try{
+    await loadDeckData(loc);
+    const opps=wsOpps(loc).map(wsOppInfo);
+    for(let i=1;i<=n&&!ctl.signal.aborted;i++){ WSPROG[loc]=`Testing: game ${i} of ${n} with your current list…`; renderDecks(); try{ before.push(await wsPlayGame(loc,wsDeal(loc,seed0+i*7919,base),opps,i,ctl.signal)); }catch(e){ if(ctl.signal.aborted) break; } }
+    if(!ctl.signal.aborted){
+      r=applyDeckChanges(loc,pick.map(i=>sg.swaps[i].cut),pick.map(i=>sg.swaps[i].add),SWAPBACK.v);
+      await loadDeckData(loc);
+      for(let i=1;i<=n&&!ctl.signal.aborted;i++){ WSPROG[loc]=`Testing: game ${i} of ${n} with the changes (same shuffles)…`; renderDecks(); try{ after.push(await wsPlayGame(loc,wsDeal(loc,seed0+i*7919,base),opps,i,ctl.signal)); }catch(e){ if(ctl.signal.aborted) break; } }
+    }
+    const pts=a=>a.length?a.reduce((s,g)=>s+wsPts(g),0)/a.length:0;
+    if(ctl.signal.aborted||!before.length||!after.length){ if(r) r.undo(); throw {code:"cancelled"}; }
+    kept=pts(after)>=pts(before)+0.05||(pts(after)>=pts(before)-0.05&&after.filter(wsWon).length>before.filter(wsWon).length);
+    if(kept){ pick.forEach(i=>{ sg.swaps[i].done=true; }); setMeta(loc,{sugg:sg,suggSig:deckSig(loc)}); }
+    else r.undo();
+    const brief=a=>a.map(wsGameBrief);
+    setMeta(loc,{trial:{at:Date.now(),n,swaps:pick.map(i=>({add:sg.swaps[i].add,cut:sg.swaps[i].cut})),before:brief(before),after:brief(after),pb:pts(before),pa:pts(after),kept}});
+  }catch(e){ if(!(e&&e.code==="cancelled")) WSERR[loc]=errMsg(e); }
+  delete WSBUSY[loc]; delete WSPROG[loc]; delete WSCTL[loc]; renderDecks();
+  if(r) toast(kept?"The changes did better on the same games, so they're kept.":"The changes didn't do better on the same games, so the deck is back how it was.");
+}
+function wsTrialUi(loc){
+  const t=(DECKMETA[loc]||{}).trial, busy=WSBUSY[loc]==="trial";
+  if(busy) return `<div class="progress"><span class="dot"></span> ${esc(WSPROG[loc]||"Starting the test…")} <button type="button" class="linkish small" data-ws="cancel">Stop</button></div>`;
+  if(!t) return "";
+  const w=a=>a.filter(wsWon).length;
+  return `<div class="${t.kept?"okbox":"warnbox"} small"><b>Last test ${ago(t.at)}: ${t.kept?"kept":"not kept"}.</b> Same ${t.n} shuffled games each way — before: ${w(t.before)} win${w(t.before)===1?"":"s"}, ${t.pb.toFixed(2)} pts a game; with ${t.swaps.length} change${t.swaps.length>1?"s":""}: ${w(t.after)} win${w(t.after)===1?"":"s"}, ${t.pa.toFixed(2)} pts a game. <span class="muted">(${t.swaps.map(x=>"+"+x.add+" −"+x.cut).join("; ")})</span></div>`;
+}
+function wsCheckupUi(loc){
+  const c=wsCheckup(loc), busy=WSBUSY[loc]||DECKBUSY[loc];
+  const icon={ok:"✓",warn:"!",bad:"✕",todo:"…"};
+  const row=x=>`<li class="ck ${x.status}"><span class="ck-i" aria-hidden="true">${icon[x.status]}</span><div class="ck-b"><b>${esc(x.label)}</b> <span class="small">${esc(x.finding)}</span>${x.detail&&x.detail.length?`<div class="small muted">${esc(x.detail.join(" "))}</div>`:""}${x.basics&&x.basics.length&&x.status!=="ok"?`<div class="small muted">Basic swaps ready: ${esc(x.basics.map(b=>b.cut+" → "+b.add).join(", "))}</div>`:""}</div>${
+    x.status==="ok"?"":x.action==="goal"?`<button type="button" class="btn small" data-ws="goto1">Describe it</button>`:x.action==="plan"?`<button type="button" class="btn small" data-ws="plan" ${busy||!sample?"disabled":""}>Check plan</button>`:x.id==="legal"||x.id==="bracket"?"":`<button type="button" class="btn small ${x.status==="bad"?"primary":""}" data-ckfix="${x.id}" ${busy||(!sample&&!(x.basics&&x.basics.length))?"disabled":""}>${x.id==="mana"&&x.basics&&x.basics.length?"Swap the basics":"Fix this"}</button>`}</li>`;
+  return `<div class="ck-head"><span class="ck-score ${c.toFix===0?"ok":c.list[0].status}">${c.good}/${c.total}</span><div class="small">${c.toFix?`<b>${c.toFix} thing${c.toFix>1?"s":""} to work on</b>, worst first. Fix one at a time: “Fix this” makes 3–5 swaps aimed at that problem (under Change suggestions), then <b>Test first</b> plays the same games with and without them and keeps them only if the deck does better.`:"<b>Everything checks out.</b> Play it against your table below, or take it to game night."}</div></div>
+    <ul class="ck-list">${c.list.map(row).join("")}</ul>`;
+}
+function wsGameNightUi(loc){
+  const ck=wsCheckup(loc), legal=ck.list.find(x=>x.id==="legal"), br=ck.list.find(x=>x.id==="bracket");
+  const shared=[]; deckEntries(loc).forEach(v=>{ if(BASIC_NAMES.test(v.n)) return; const o=owned(v.n); if(!o) return; const others=[...new Set(o.locs.filter(l=>l.loc&&l.loc!==loc).map(l=>l.loc))]; if(others.length) shared.push(`${v.n} (${others.join(", ")})`); });
+  const m=DECKMETA[loc]||{}, sg=m.sugg||{}, p=(m.ws||{}).plan;
+  const tips=(p&&p.pilot&&p.pilot.length?p.pilot:sg.howToPlay||[]).slice(0,4);
+  return `<ul class="ck-list gn">
+    <li class="ck ${legal.status}"><span class="ck-i">${legal.status==="ok"?"✓":"✕"}</span><div class="ck-b"><b>Legal</b> <span class="small">${esc(legal.finding)}</span></div></li>
+    <li class="ck ${br.status}"><span class="ck-i">${br.status==="ok"?"✓":"!"}</span><div class="ck-b"><b>Fair for the table</b> <span class="small">${esc(br.finding)}</span></div></li>
+    <li class="ck ${shared.length?"warn":"ok"}"><span class="ck-i">${shared.length?"!":"✓"}</span><div class="ck-b"><b>Cards to pull from other decks</b> <span class="small">${shared.length?`${shared.length}: `+esc(shared.slice(0,12).join("; "))+(shared.length>12?"…":""):"None — every card is free to sleeve up."}</span></div></li>
+  </ul>
+  ${sg.mulligan?`<div class="small"><b>Mulligan:</b> ${esc(sg.mulligan)}</div>`:""}
+  ${tips.length?`<div class="small"><b>How to play it:</b><ul>${tips.map(t=>`<li>${esc(t)}</li>`).join("")}</ul></div>`:""}
+  <div class="row ws-row"><button type="button" class="btn" data-dact="print">Print decklist (PDF)</button></div>`;
 }
 
 // ================= workshop deck =================
@@ -2828,8 +2948,9 @@ function wsPanel(loc){
     : '<p class="muted small">Each simulation run is kept here, so you can see whether your changes move the deck closer to the plan.</p>';
   return `<div class="dd-panel ws" data-ws-panel>
     <div class="dd-ph"><h4>Workshop: ${esc(loc)}</h4><button type="button" class="btn small ghost" data-dact="workshop">Close workshop</button></div>
-    <p class="small muted" style="margin:0">Say where the deck falls short and how it should work, let Claude play it against three opponents at your table's bracket, then fix where it falls flat. Repeat until it plays the way you want.</p>
+    <p class="small muted" style="margin:0">Start with the checkup: exact checks, worst problem first. Fix one problem at a time and test each fix on the same games before keeping it. Then play it against your table, and check it's ready for game night.</p>
     ${err?`<div class="err small">${esc(err)}</div>`:""}
+    ${step("✓","Deck checkup — start here",wsCheckupUi(loc))}
     ${step(1,"Where it falls short, and the plan",goalUi)}
     ${step(2,"Claude plays it against three opponents",simUi)}
     ${step(3,"Where it falls flat, and the fix",reportUi)}
@@ -2837,6 +2958,7 @@ function wsPanel(loc){
     ${step(5,"Does every card serve the plan?",planUi,`<button type="button" class="btn small ${p&&!pstale?"":"primary"}" data-ws="plan" ${busy||!sample?"disabled":""}>${p?"Check again":"Check the deck"}</button>`)}
     ${step(6,"Odds from 3,000 shuffles",oddsUi)}
     ${step(7,"Your progress",progUi)}
+    ${step(8,"Game night",wsGameNightUi(loc))}
   </div>`;
 }
 function wsSaveGoal(loc){
@@ -2853,6 +2975,7 @@ function wsLogGame(loc){
 function wsClick(e,loc){
   const t=e.target.closest("[data-wsj-tag]"); if(t){ const s=wsDraft(loc).j.tags, k=t.dataset.wsjTag; s.has(k)?s.delete(k):s.add(k); renderDecks(); return true; }
   const del=e.target.closest("[data-wsdel]"); if(del){ const games=(wsOf(loc).games||[]).slice(); games.splice(Number(del.dataset.wsdel),1); setWs(loc,{games}); renderDecks(); return true; }
+  const cf=e.target.closest("[data-ckfix]"); if(cf){ e.preventDefault(); wsFixArea(loc,cf.dataset.ckfix); return true; }
   const rs=e.target.closest("[data-wsrestore]"); if(rs){ const t=wsOf(loc).tune; if(!t) return true; const v=rs.dataset.wsrestore; if(v==="start"){ wsRestore(loc,t.start,"how it was before tuning"); if(t.pivots&&t.pivots.length&&t.goalStart) setWs(loc,{goal:t.goalStart}); } else { const r=t.rounds[Number(v)]; if(r) wsRestore(loc,r.deck,`round ${r.n}'s version`); } return true; }
   const pd=e.target.closest("[data-wspoddel]"); if(pd){ wsDelPod(pd.dataset.wspoddel); return true; }
   const b=e.target.closest("[data-ws]"); if(!b) return false; const a=b.dataset.ws;
@@ -2866,6 +2989,7 @@ function wsClick(e,loc){
   else if(a==="cancel"){ if(WSCTL[loc]) WSCTL[loc].abort(); }
   else if(a==="fix") wsFix(loc);
   else if(a==="tune") wsTune(loc,wsDraft(loc).tune);
+  else if(a==="goto1"){ const t=$("deckDetail").querySelector('[data-wsg="text"]'); if(t){ t.scrollIntoView&&t.scrollIntoView({behavior:"smooth",block:"center"}); t.focus&&t.focus(); } }
   else if(a==="anyway"){ const D=wsDraft(loc); D.tune={target:0.4,per:6,max:8,swaps:5,replan:true}; if(!upOpts(loc).nobudget) setNoBudget(loc,true); wsTune(loc,D.tune); }
   else if(a==="podAdd") wsAddPod(loc);
   return true;
@@ -2877,6 +3001,7 @@ function wsInput(e,loc){
   if(ds.wsp){ D.pod[ds.wsp]=el.value; return true; }
   if(ds.wstReplan!=null){ D.tune=Object.assign({},D.tune||{}); D.tune.replan=el.checked; return true; }
   if(ds.wst){ D.tune=Object.assign({},D.tune||{}); D.tune[ds.wst]=Number(el.value); if(e.type==="change") renderDecks(); return true; }
+  if(ds.trialn!=null){ D.trialN=Number(el.value)||6; return true; }
   if(ds.wsN!=null){ D.n=Number(el.value)||3; if(e.type==="change") renderDecks(); return true; }
   if(ds.wsopp!=null&&e.type==="change"){ const o=wsOpps(loc).slice(); o[Number(ds.wsopp)]=el.value; setWs(loc,{opps:o}); renderDecks(); return true; }
   return false;
@@ -4006,6 +4131,7 @@ $("deckDetail").addEventListener("click",e=>{
   if(act==="desc") return describeDeck(loc);
   if(act==="sugg") return suggestDeck(loc);
   if(act==="applysw") return applySwaps(loc);
+  if(act==="trialsw") return wsTrial(loc,Number((WSD[loc]&&WSD[loc].trialN)||6));
   if(act==="print") return printDeck(loc);
   if(act==="ask"){ const t=$("deckDetail").querySelector("[data-ask-in]"); return askDeck(loc,t&&t.value); }
   if(act==="askclear"){ setMeta(loc,{asks:[]}); renderDecks(); return; }
