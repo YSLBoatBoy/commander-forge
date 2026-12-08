@@ -13,277 +13,39 @@
 <body>
 <header class="top">
   <h1>Commander Forge</h1>
-  <p>Build a new Commander deck or upgrade one you already have, using live Scryfall prices and EDHREC play data, then export to Archidekt or Moxfield.</p>
+  <p>Bring your Commander deck, pick a bracket and a price range, and find better cards for it, with your collection showing what you already own.</p>
   <span class="live" id="liveChip"><i></i><span>Checking live data…</span></span>
 </header>
 
 <nav class="tabs" role="tablist" aria-label="Sections">
-  <button type="button" role="tab" id="tabBuilder" data-view="builder" aria-selected="true">Deck builder</button>
-  <button type="button" role="tab" id="tabColl" data-view="collection" aria-selected="false">My collection<span class="cnt" id="collCount"></span></button>
-  <button type="button" role="tab" id="tabSync" data-view="sync" aria-selected="false">Backup &amp; sync</button>
+  <button type="button" role="tab" id="tabDecks" aria-selected="true">My decks</button>
+  <button type="button" role="tab" id="tabColl" aria-selected="false">My collection<span class="cnt" id="collCount"></span></button>
+  <button type="button" role="tab" id="tabSync" aria-selected="false">Settings &amp; backup</button>
 </nav>
 
-<div class="wrap" id="builderView">
-<main>
-  <div id="exampleBanner" class="banner" hidden>You're looking at an example build for <b>Yennett, Cryptic Sovereign</b> with estimated prices. Start a new deck or import yours below.</div>
-  <div id="noClaude" class="err" hidden>Card recommendations need Claude, which isn't available in this view. Open this page in Claude while signed in, and allow it to use Claude when asked.</div>
-  <div id="liveNote" class="warnbox" hidden>Live prices and EDHREC data come through the browser in the Claude desktop app. In this view, prices are Claude's estimates. Open this page in the desktop app for live data.</div>
-
-  <section class="step" aria-labelledby="h0">
-    <div class="step-h"><span class="num">0</span><h2 id="h0">What are we doing?</h2></div>
-    <div class="modes" role="group" aria-label="Mode">
-      <button type="button" class="mode" data-mode="new"><b>New deck</b><span>Start from a commander and build 99 cards around it.</span></button>
-      <button type="button" class="mode" data-mode="import"><b>Import a deck</b><span>Paste a Moxfield or Archidekt list and get upgrade suggestions.</span></button>
-      <button type="button" class="mode mode-spin" data-mode="spin"><b>Surprise me</b><span>Spin the wheel: a random commander you own and a deck built only from your cards.</span></button>
-    </div>
-  </section>
-
-  <section class="step" aria-labelledby="hImp" id="importSec">
-    <div class="step-h"><span class="num">1</span><h2 id="hImp">Paste your decklist</h2><span class="hint">Moxfield or Archidekt export, one card per line, like "1 Sol Ring (C21) 263" or "1x Sol Ring [Ramp]".</span></div>
-    <textarea id="importText" spellcheck="false" placeholder="1x Yennett, Cryptic Sovereign [Commander{top}]&#10;1x Sol Ring [Ramp]&#10;1 Arcane Signet (CMR) 297&#10;8 Island"></textarea>
-    <div class="row">
-      <button class="btn primary" id="importBtn" type="button">Import deck</button>
-      <span id="importStatus" class="progress"></span>
-    </div>
-    <div class="precon">
-      <span class="eyebrow">Or start from an official precon (MTGJSON)</span>
-      <div class="row"><input id="preconFilter" type="text" class="grow" placeholder="Filter by deck, commander or set" aria-label="Filter precons"></div>
-      <div class="row"><select id="preconSel" class="grow" aria-label="Official precon decks"></select><button class="btn small" id="preconLoad" type="button">Load precon</button></div>
-    </div>
-    <div id="importCmdr"></div>
-    <div class="row" id="importOwnRow" hidden><button class="btn small" id="importOwnBtn" type="button">Add this whole deck to my collection</button><span class="note">For decks you already have built.</span></div>
-  </section>
-
-  <section class="step" aria-labelledby="hSpin" id="spinSec" hidden>
-    <div class="step-h"><span class="num">1</span><h2 id="hSpin">Spin the wheel</h2><span class="hint">One of your commanders, a surprise game plan, and only cards you own. Aims for bracket 3 or higher.</span></div>
-    <div class="wheel" aria-live="polite"><div class="wheel-window"><div class="wheel-reel" id="wheelReel"></div></div><span class="wheel-pointer" aria-hidden="true"></span></div>
-    <div class="row"><button class="btn primary" id="spinBtn" type="button">Spin the wheel</button><button class="btn" id="spinStop" type="button" hidden>Stop</button><span id="spinStatus" class="progress"></span></div>
-    <div id="spinResult" style="display:grid;gap:10px"></div>
-  </section>
-
-  <section class="step" aria-labelledby="h1" id="cmdSec">
-    <div class="step-h"><span class="num">1</span><h2 id="h1">Commander</h2><span class="hint">One commander, or a partner / background pair like "Tymna + Thrasios".</span></div>
-    <form id="cmdForm" class="row">
-      <div class="ac">
-        <input id="cmdInput" type="text" placeholder="Start typing a commander, e.g. yen" autocomplete="off" spellcheck="false" aria-label="Commander name" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="acList">
-        <ul id="acList" class="ac-list" role="listbox" aria-label="Matching commanders" hidden></ul>
+<div class="collwrap" id="decksView">
+  <div id="noClaude" class="err" hidden></div>
+  <div id="liveNote" class="warnbox" hidden>Live prices, card text and EDHREC data come through the browser in the Claude desktop app. In this view, use the data from a backup of your Unraid server, or open this page in the desktop app.</div>
+  <section class="step" aria-labelledby="hDecks">
+    <div class="step-h"><h2 id="hDecks">My decks</h2><span class="hint">Open a deck to set its bracket and budget, and find better cards for it.</span></div>
+    <div class="deckgrid" id="deckGrid"></div>
+    <div class="adddeck" id="addDeck" hidden>
+      <h3>Add a deck</h3>
+      <div class="two">
+        <label class="f">Deck name<input id="adName" type="text" maxlength="80" placeholder="e.g. Vivi Izzet Storm"></label>
+        <div class="f"><span>Or start from an official precon</span>
+          <div class="row"><input id="preconFilter" type="text" class="grow" placeholder="Filter by deck, commander or set" aria-label="Filter precons"></div>
+          <div class="row"><select id="preconSel" class="grow" aria-label="Official precon decks"></select><button class="btn small" id="preconLoad" type="button">Use this list</button></div>
+        </div>
       </div>
-      <button class="btn primary" id="analyzeBtn" type="submit">Analyze commander</button>
-    </form>
-    <div id="cmdStatus"></div>
-    <div id="cmdView"></div>
-  </section>
-
-  <section class="step" aria-labelledby="h2">
-    <div class="step-h"><span class="num">2</span><h2 id="h2">Gameplan</h2><span class="hint" id="planHint">Pick one or two. Deck counts come from EDHREC.</span></div>
-    <div id="plans" class="plans"><div class="empty">Analyze a commander to see the ways people build it.</div></div>
-    <label class="f">Your own twist (optional)
-      <textarea id="custom" placeholder="e.g. lean into stealing opponents' creatures; I love big flashy spells"></textarea>
-    </label>
-  </section>
-
-  <section class="step" aria-labelledby="h3">
-    <div class="step-h"><span class="num">3</span><h2 id="h3">Bracket, budget and limits</h2></div>
-    <div class="brackets" id="brackets" role="group" aria-label="Commander bracket"></div>
-    <div class="rules" id="bracketRules"></div>
-    <div class="budget">
-      <span class="eyebrow" id="budgetLabel">Deck budget (excluding basics)</span>
-      <div class="row">
-        <div class="money"><span>$</span><input id="budget" type="number" min="0" step="25" inputmode="numeric" aria-label="Budget in dollars"></div>
-        <div class="presets" id="presets"></div>
-      </div>
-      <span class="note" id="budgetNote">Recommendations aim to land near this total. Every card also gets an upgrade and a budget alternative you can swap to in one click.</span>
-    </div>
-    <div class="two">
-      <label class="f">Must include (pet cards)<textarea id="must" placeholder="One per line"></textarea></label>
-      <label class="f">Avoid<textarea id="avoid" placeholder="e.g. no infinite combos, no stax, no counterspells"></textarea></label>
-    </div>
-    <label class="toggle" id="preferOwnedRow" hidden><input type="checkbox" id="preferOwned" checked> Prefer cards I already own (<span id="ownedHintCount">0</span> of my cards fit this commander)</label>
-    <div class="row">
-      <button class="btn primary" id="buildBtn" type="button">Build card pool</button>
-      <button class="btn" id="stopBtn" type="button" hidden>Stop</button>
-      <span id="buildStatus" class="progress"></span>
+      <label class="f">Decklist (Moxfield or Archidekt export, one card per line)<textarea id="adText" spellcheck="false" rows="8" placeholder="1 Yennett, Cryptic Sovereign&#10;1 Sol Ring&#10;1 Arcane Signet&#10;8 Island"></textarea></label>
+      <div id="adPreview"></div>
+      <div class="row"><button class="btn primary" id="adGo" type="button">Add deck</button><span class="note" id="adNote"></span></div>
+      <span class="note">The deck's cards go into My collection under the deck's name, so the app knows what you own and where it is.</span>
+      <div id="adOld"></div>
     </div>
   </section>
-
-  <section class="step" aria-labelledby="h4" id="poolSec">
-    <div class="step-h"><span class="num">4</span><h2 id="h4">Card pool</h2><span class="hint">Checked cards are in the deck. Click a name to see it on Scryfall.</span></div>
-    <div id="insight"></div>
-    <div class="filters">
-      <button class="btn small" id="autofillBtn" type="button">Auto-pick best 99</button>
-      <button class="btn small" id="fillOpenBtn" type="button">Fill open slots</button>
-      <button class="btn small" id="refreshBtn" type="button">Refresh live prices</button>
-      <label class="toggle"><input type="checkbox" id="showOff" checked> Show unpicked cards</label>
-      <input id="poolFilter" type="text" placeholder="Find a card" aria-label="Find a card in the pool" style="padding:5px 10px;width:170px">
-      <label class="toggle" id="ownedOnlyRow" hidden><input type="checkbox" id="ownedOnly"> Only cards I own</label>
-    </div>
-    <div id="pool"><div class="empty">Your recommendations will appear here, grouped by role.</div></div>
-  </section>
-
-  <section class="step" aria-labelledby="hOwn" id="ownSec" hidden>
-    <div class="step-h"><span class="num">5</span><h2 id="hOwn">Cards you own</h2><span class="hint">Which cards from your collection are worth putting in this deck.</span></div>
-    <div class="row"><button class="btn primary" id="ownBtn" type="button">Check my collection</button><span id="ownStatus" class="progress"></span></div>
-    <div id="ownOut" style="display:grid;gap:4px"></div>
-  </section>
-
-  <section class="step" aria-labelledby="h5" id="refineSec">
-    <div class="step-h"><span class="num">6</span><h2 id="h5">Anything you'd like to see added?</h2><span class="hint">Ask for changes in plain words. You'll see the proposed adds and cuts before anything changes.</span></div>
-    <div class="examples" id="refineExamples">
-      <button type="button" id="splurgeChip">I have enough to add a couple of expensive cards. Give me some suggestions</button>
-      <button type="button">Add more ramp</button>
-      <button type="button">I want more ways to protect my commander</button>
-      <button type="button">Make the deck cheaper without losing much power</button>
-      <button type="button">Add a couple of win conditions</button>
-    </div>
-    <div class="refine">
-      <textarea id="refineText" placeholder="I'd like to add more ramp to this deck"></textarea>
-      <div class="row"><button class="btn primary" id="refineBtn" type="button">Suggest changes</button><span id="refineStatus" class="progress"></span></div>
-      <div id="refineOut"></div>
-    </div>
-  </section>
-
-  <section class="step" aria-labelledby="h6" id="comboSec">
-    <div class="step-h"><span class="num">7</span><h2 id="h6">Combos</h2><span class="hint">From Commander Spellbook: combos already in your deck, and ones you're one card away from.</span></div>
-    <div class="row"><button class="btn primary" id="comboBtn" type="button">Find combos</button><span id="comboStatus" class="progress"></span></div>
-    <div id="comboOut"></div>
-  </section>
-
-  <section class="step" aria-labelledby="h7" id="testSec">
-    <div class="step-h"><span class="num">8</span><h2 id="h7">Playtest</h2><span class="hint">Plays the first six turns of many games, then tells you what to change.</span></div>
-    <div class="row">
-      <button class="btn primary" id="ptRun" type="button">Run playtest</button>
-      <label class="toggle">Games <select id="ptN" aria-label="Number of games"><option value="100">100</option><option value="1000" selected>1,000</option><option value="5000">5,000</option></select></label>
-      <span class="note" id="ptNote"></span>
-    </div>
-    <div id="ptOut" style="display:grid;gap:14px"></div>
-    <div class="odds" id="odds" hidden></div>
-    <span class="eyebrow" style="margin-top:6px">Draw a hand yourself</span>
-    <div class="row">
-      <button class="btn primary small" id="draw7" type="button">Draw opening hand</button>
-      <button class="btn small" id="mull" type="button" disabled>Mulligan</button>
-      <button class="btn small" id="drawOne" type="button" disabled>Draw for the turn</button>
-      <span class="note" id="handNote"></span>
-    </div>
-    <div class="hand" id="hand"></div>
-  </section>
-
-  <section class="step" aria-labelledby="h8" id="saveSec">
-    <div class="step-h"><span class="num">9</span><h2 id="h8">Save or discard</h2><span class="hint" id="saveHint">This deck clears when you leave the site unless you save it.</span></div>
-    <div class="row">
-      <input id="deckName" type="text" class="grow" placeholder="Deck name" aria-label="Deck name" maxlength="120">
-      <button class="btn primary" id="saveDeck" type="button">Save deck</button>
-      <button class="btn" id="discardDeck" type="button">Discard and start over</button>
-    </div>
-    <label class="small savecoll" id="saveCollWrap"><input type="checkbox" id="saveToColl"> Also add it to My collection as a deck</label>
-    <span class="note" id="saveNote"></span>
-  </section>
-</main>
-
-<aside id="deck">
-  <div class="box">
-    <span class="eyebrow">Deck box</span>
-    <div class="big" id="count">0<small> / 99</small></div>
-    <div id="countNote" class="note"></div>
-    <a class="note" id="dirtyNote" href="#saveSec" hidden>Not saved yet. Save it at the bottom of the page.</a>
-    <div class="ledger" id="ledger"></div>
-  </div>
-  <div class="box">
-    <h2>Mana curve</h2>
-    <div class="curve" id="curve" aria-label="Nonland cards by mana value"></div>
-    <div class="curve-l"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7+</span></div>
-    <div class="note" id="avgMv"></div>
-  </div>
-  <div class="box" id="manaBox">
-    <h2>Mana check</h2>
-    <div id="manaOut"></div>
-    <button class="btn small" id="rebalance" type="button" hidden>Rebalance basics to match my spells</button>
-  </div>
-  <div class="box">
-    <h2 id="budgetBoxH">Budget</h2>
-    <div class="row" style="justify-content:space-between"><span id="spent" class="big" style="font-size:1.6rem"></span><span id="budgetOf" class="muted small"></span></div>
-    <div class="meter" id="meter"><i></i></div>
-    <div class="note" id="deckValue"></div>
-    <div class="row" id="budgetBtns">
-      <button class="btn small" id="fitBtn" type="button">Fit to budget</button>
-      <button class="btn small" id="upBtn" type="button">Spend leftover on upgrades</button>
-    </div>
-    <label class="toggle" id="ownedFreeRow" hidden><input type="checkbox" id="ownedFree" checked> Don't count cards I own toward the budget</label>
-    <span class="note" id="priceNote"></span>
-  </div>
-  <div class="box shop" id="shopBox" hidden>
-    <h2>Shopping list</h2>
-    <div id="shopSum"></div>
-    <div class="row">
-      <button class="btn small" id="shopCopy" type="button">Copy list</button>
-      <a class="small" id="shopTcg" href="https://www.tcgplayer.com/massentry" target="_blank" rel="noopener">Open in TCGplayer</a>
-    </div>
-    <button class="btn small ghost" id="shopBought" type="button">I bought these. Add them to my collection</button>
-  </div>
-  <div class="box">
-    <h2>Bracket check</h2>
-    <div id="verdict" class="verdict ok"></div>
-    <div class="audit" id="audit"></div>
-  </div>
-  <div class="box">
-    <h2>Export</h2>
-    <div class="seg" role="group" aria-label="Export format"><button type="button" data-fmt="archidekt">Archidekt</button><button type="button" data-fmt="moxfield">Moxfield</button></div>
-    <textarea id="exportText" readonly aria-label="Decklist export"></textarea>
-    <div class="row">
-      <button class="btn primary small" id="copyBtn" type="button">Copy list</button>
-      <button class="btn small" id="dlBtn" type="button" hidden>Save .txt</button>
-      <a class="small" id="openSite" href="https://archidekt.com/" target="_blank" rel="noopener">Open Archidekt</a>
-    </div>
-    <span class="note" id="exportNote"></span>
-  </div>
-  <div class="box" id="aiBox">
-    <h2>AI engine</h2>
-    <div class="seg" role="group" aria-label="AI engine"><button type="button" data-ai="claude">Claude</button><button type="button" data-ai="gemini">Google Gemini</button></div>
-    <span class="note" id="aiClaudeNote">Built in when this page runs in Claude. Uses your Claude plan; no key needed.</span>
-    <div id="aiGem" style="display:grid;gap:8px" hidden>
-      <div class="warnbox small" id="gemInClaude" hidden>This copy runs inside Claude, which blocks connections to outside services, so Gemini can't run here. It switches on automatically in your self-hosted version.</div>
-      <label class="f">Gemini API key<input id="gemKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key from Google AI Studio"></label>
-      <div class="two" id="gemModelInputs"><label class="f">Main model<input id="gemModel" type="text" spellcheck="false"></label><label class="f">Fast model<input id="gemFast" type="text" spellcheck="false"></label></div>
-      <div class="two" id="srvModels" hidden><label class="f">Main model<select id="gemModelSel" aria-describedby="gemNote"></select></label><label class="f">Fast model (quick tasks)<select id="gemFastSel"></select></label></div>
-      <label class="toggle" id="autoFbRow" hidden><input type="checkbox" id="autoFb" checked> If a model is busy, try the next one automatically</label>
-      <div class="row"><button class="btn small" id="gemTest" type="button">Save and test</button><a class="small" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a free key</a></div>
-      <span class="note" id="gemNote">Your key is saved only in this browser. It never goes into your saved builds, collection or exports.</span>
-    </div>
-  </div>
-  <div class="box">
-    <h2>Saved builds</h2>
-    <div class="saved" id="saved"></div>
-    <span class="note">Decks you save appear here. Click one to open it.</span>
-  </div>
-</aside>
-</div>
-
-<div class="collwrap" id="syncView" hidden>
-  <section class="step syncsec">
-    <div class="step-h"><h2>Backup &amp; sync</h2><span class="hint" id="syncWhere"></span></div>
-    <p class="note">Move everything between your Unraid server and the Commander Forge page in Claude: download a backup here, then import it on the other side. The file holds your collection, decks (with commanders, write-ups, suggestions and answers), saved builds, and the card details already looked up.</p>
-    <div class="syncgrid">
-      <div class="synccard">
-        <h3>1. Download a backup</h3>
-        <p class="small muted" id="syncSummary"></p>
-        <button type="button" class="btn primary" id="syncDl">Download backup</button>
-        <span class="note" id="syncDlNote"></span>
-      </div>
-      <div class="synccard snapcard" id="snapCard" hidden>
-        <h3>Data snapshot</h3>
-        <p class="small muted">Your server gathers EDHREC numbers for every deck's commander, card details and prices from Scryfall, and combos from Commander Spellbook. Upgrade suggestions use it, and backups include it, so the Claude version gets it too.</p>
-        <div id="snapInfo" class="small"></div>
-        <div class="row"><button type="button" class="btn primary" id="snapRun">Make snapshot now</button>
-          <label class="f small">Refresh<select id="snapDays"><option value="0">Only when I click</option><option value="1">Every day</option><option value="3">Every 3 days</option><option value="7">Every week</option><option value="14">Every 2 weeks</option></select></label></div>
-      </div>
-      <div class="synccard">
-        <h3>2. Import a backup</h3>
-        <p class="small muted">Replaces the collection and decks here with the ones in the file. Saved builds in the file are added (same names are replaced).</p>
-        <label class="btn" for="syncFile">Choose backup file</label>
-        <input type="file" id="syncFile" accept=".json,application/json" hidden>
-        <div id="syncPreview"></div>
-      </div>
-    </div>
-  </section>
+  <div id="deckDetail"></div>
 </div>
 
 <div class="collwrap" id="collectionView" hidden>
@@ -296,13 +58,8 @@
         <select id="collDest" aria-describedby="destHint"></select>
         <input id="collDestName" type="text" class="grow" placeholder="Deck name, e.g. Vivi Izzet Storm" maxlength="80" aria-label="New deck name" hidden>
       </div>
-      <span class="note" id="destHint">Applies to uploads, added cards and pasted lists. Pick a deck to keep its cards in their own slot.</span>
+      <span class="note" id="destHint">Applies to uploads, added cards and pasted lists. Pick a deck to keep its cards in their own slot. Decks show up under My decks.</span>
     </div>
-  </section>
-  <section class="step" aria-labelledby="hcDecks" id="decksSec">
-    <div class="step-h"><h2 id="hcDecks">Your decks</h2><span class="hint">Click a deck to see how it plays, playtest it, or get change suggestions.</span></div>
-    <div class="deckgrid" id="deckGrid"></div>
-    <div id="deckDetail"></div>
   </section>
   <div class="cgrid">
     <section class="step" aria-labelledby="hc1">
@@ -339,7 +96,51 @@
   </section>
 </div>
 
-<div class="mobilebar"><span id="mbCount">0 / 99</span><a href="#deck">Deck box ↓</a></div>
+<div class="collwrap" id="syncView" hidden>
+  <section class="step syncsec">
+    <div class="step-h"><h2>Settings &amp; backup</h2><span class="hint" id="syncWhere"></span></div>
+    <p class="note">Move everything between your Unraid server and the Commander Forge page in Claude: download a backup here, then import it on the other side. The file holds your collection, decks (with commanders, write-ups, suggestions and answers), and the card details already looked up.</p>
+    <div class="syncgrid">
+  <div class="synccard" id="aiBox">
+    <h3>AI engine</h3>
+    <div class="seg" role="group" aria-label="AI engine"><button type="button" data-ai="claude">Claude</button><button type="button" data-ai="gemini">Google Gemini</button></div>
+    <span class="note" id="aiClaudeNote">Built in when this page runs in Claude. Uses your Claude plan; no key needed.</span>
+    <div id="aiGem" style="display:grid;gap:8px" hidden>
+      <div class="warnbox small" id="gemInClaude" hidden>This copy runs inside Claude, which blocks connections to outside services, so Gemini can't run here. It switches on automatically in your self-hosted version.</div>
+      <label class="f">Gemini API key<input id="gemKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key from Google AI Studio"></label>
+      <div class="two" id="gemModelInputs"><label class="f">Main model<input id="gemModel" type="text" spellcheck="false"></label><label class="f">Fast model<input id="gemFast" type="text" spellcheck="false"></label></div>
+      <div class="two" id="srvModels" hidden><label class="f">Main model<select id="gemModelSel" aria-describedby="gemNote"></select></label><label class="f">Fast model (quick tasks)<select id="gemFastSel"></select></label></div>
+      <label class="toggle" id="autoFbRow" hidden><input type="checkbox" id="autoFb" checked> If a model is busy, try the next one automatically</label>
+      <div class="row"><button class="btn small" id="gemTest" type="button">Save and test</button><a class="small" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a free key</a></div>
+      <span class="note" id="gemNote">Your key is saved only in this browser. It never goes into your saved builds, collection or exports.</span>
+    </div>
+  </div>
+
+      <div class="synccard">
+        <h3>1. Download a backup</h3>
+        <p class="small muted" id="syncSummary"></p>
+        <button type="button" class="btn primary" id="syncDl">Download backup</button>
+        <span class="note" id="syncDlNote"></span>
+      </div>
+      <div class="synccard snapcard" id="snapCard" hidden>
+        <h3>Data snapshot</h3>
+        <p class="small muted">Your server gathers EDHREC numbers for every deck's commander, card details and prices from Scryfall, and combos from Commander Spellbook. Upgrade suggestions use it, and backups include it, so the Claude version gets it too.</p>
+        <div id="snapInfo" class="small"></div>
+        <div class="row"><button type="button" class="btn primary" id="snapRun">Make snapshot now</button>
+          <label class="f small">Refresh<select id="snapDays"><option value="0">Only when I click</option><option value="1">Every day</option><option value="3">Every 3 days</option><option value="7">Every week</option><option value="14">Every 2 weeks</option></select></label></div>
+      </div>
+      <div class="synccard">
+        <h3>2. Import a backup</h3>
+        <p class="small muted">Replaces the collection and decks here with the ones in the file. Saved builds in the file are added (same names are replaced).</p>
+        <label class="btn" for="syncFile">Choose backup file</label>
+        <input type="file" id="syncFile" accept=".json,application/json" hidden>
+        <div id="syncPreview"></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="cardpop" id="cardPop" hidden></div>
 <div class="toast" id="toast" hidden></div>
 <script src="js/app.js"></script>
 </body>
