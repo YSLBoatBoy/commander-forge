@@ -1278,6 +1278,18 @@ function renderDecks(){
   renderOldBuilds();
   renderDeckDetail();
 }
+// Re-rendering a panel replaces its HTML; keep the field the player is typing in focused, with its text and cursor.
+// (Background lookups and storage syncs re-render the deck page often, which used to drop focus right after a click.)
+function keepFocus(root,paint){
+  const a=document.activeElement, inside=a&&root&&root.contains&&root.contains(a)&&/^(TEXTAREA|INPUT|SELECT)$/.test(a.tagName||"");
+  let sel=null, val=null, ss=null, se=null;
+  if(inside){ const at=[...(a.attributes||[])].find(x=>/^data-/.test(x.name)); if(at) sel=`${a.tagName.toLowerCase()}[${at.name}${at.value?`="${String(at.value).replace(/["\\]/g,"\\$&")}"`:""}]`; val=a.value; try{ ss=a.selectionStart; se=a.selectionEnd; }catch(e){} }
+  paint();
+  if(!sel||!root.querySelector) return;
+  const b=root.querySelector(sel); if(!b) return;
+  if(b.tagName!=="SELECT"&&val!=null&&b.value!==val) b.value=val;
+  try{ b.focus({preventScroll:true}); if(ss!=null&&b.setSelectionRange) b.setSelectionRange(ss,se); }catch(e){}
+}
 function renderDeckDetail(){
   const el=$("deckDetail"); if(!el) return;
   const loc=OPENDECK; if(!loc){ el.innerHTML=decksList().length?'<div class="empty">Pick a deck above to see upgrades for it.</div>':""; return; }
@@ -1287,7 +1299,7 @@ function renderDeckDetail(){
       <label class="f">Partner (optional)<select data-dcmd="1"><option value="">No partner</option>${cand.filter(n=>!cmds[0]||key(n)!==key(cmds[0])).map(n=>`<option value="${esc(n)}" ${cmds[1]&&key(cmds[1])===key(n)?"selected":""}>${esc(n)}</option>`).join("")}</select></label>`
     : `<div class="note">None of this deck's cards is a legal commander. Add your commander to the deck in My collection.</div>`;
   const bk=deckBracket(loc);
-  el.innerHTML=`<div class="deckdetail">
+  keepFocus(el,()=>{ el.innerHTML=`<div class="deckdetail">
     <div class="dd-head"><span class="dt-band" style="${bandStyle(cols)}"></span>
       <div class="dd-title"><span class="eyebrow">Deck</span><h3>${esc(loc)}</h3><div class="stats">${cols.length?`<span>${colorPips(cols)}</span>`:""}<span><b>${st.copies}</b> cards</span>${st.lands?`<span><b>${st.lands}</b> lands</span>`:""}${st.avgMv!=null?`<span>avg MV <b>${st.avgMv.toFixed(2)}</b></span>`:""}${st.gc?`<span><b>${st.gc}</b> Game Changer${st.gc>1?"s":""}</span>`:""}${st.priced?`<span>value <b>${money(st.value)}</b></span>`:""}</div></div>
       <div class="dd-cmd">${cmdUi}</div>
@@ -1310,7 +1322,7 @@ function renderDeckDetail(){
     ${picksPanel(loc)}
     ${askPanel(loc)}
     ${!sample?'<div class="note">AI suggestions and questions need an AI engine; set one up in Settings &amp; backup. Better options and top cards work without it.</div>':""}
-  </div>`;
+  </div>`; });
 }
 // ---- AI suggestions: swaps with both cards' text, why, and why it plays better ----
 const SWAPOFF={};            // loc -> Set of unticked swap indexes
